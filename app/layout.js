@@ -2,8 +2,8 @@ import "./globals.css";
 
 export const metadata = {
   description:
-    "Kantor Cuaca — prakiraan cuaca live dari Open-Meteo (konsensus 5 model) dan BMKG resmi, plus radar hujan live.",
-  title: "Kantor Cuaca",
+    "Prediksi Cuaca Cuy — prakiraan hujan live dari beberapa sumber prakiraan dan BMKG resmi, plus radar hujan live.",
+  title: "Prediksi Cuaca Cuy",
 };
 
 export default function RootLayout({ children }) {

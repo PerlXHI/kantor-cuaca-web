@@ -1,8 +1,8 @@
-# Kantor Cuaca — Web
+# Prediksi Cuaca Cuy — Web
 
 Dashboard prakiraan cuaca live untuk Sukoharjo, Kota Yogyakarta, dan Kota
-Magelang (plus pencarian lokasi lain). Versi web mandiri dari dashboard
-Kantor Cuaca — siap di-push ke GitHub dan di-deploy ke Vercel.
+Magelang (plus pencarian lokasi lain). Versi web mandiri — siap di-push ke
+GitHub dan di-deploy ke Vercel.
 
 ## Sumber data (live, tanpa API key, tanpa database)
 
@@ -43,9 +43,8 @@ Setiap push ke `main` akan men-deploy otomatis.
 app/
   layout.js            # shell HTML + metadata
   globals.css          # seluruh styling (tanpa framework CSS)
-  page.js              # dashboard (client component): vonis, radar,
-                       #   grafik + tabel per jam, rincian per model,
-                       #   harian 4 hari, BMKG, teknik baca
+  page.js              # dashboard (client component): vonis, harian 4 hari,
+                       #   radar, grafik + tabel per jam, BMKG, cara baca
   api/
     forecast/route.js  # proxy Open-Meteo (best + 5 model) & BMKG;
                        #   hitung median mm + kesepakatan model

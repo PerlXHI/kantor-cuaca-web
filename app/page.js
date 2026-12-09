@@ -14,14 +14,6 @@ const PRESETS = [
   { name: "Kota Magelang", lat: -7.4706, lon: 110.2178, adm4: "33.71.03.1004" },
 ];
 
-const MODEL_LABELS = {
-  ecmwf_ifs: "ECMWF",
-  gfs_seamless: "GFS",
-  icon_seamless: "ICON",
-  jma_seamless: "JMA",
-  metno_seamless: "MET Norway",
-};
-
 function hourLabel(t) {
   return t.slice(11, 16);
 }
@@ -106,11 +98,11 @@ function buildVerdict(hours, dateStr) {
     if (probMax < 30) {
       level = "high";
       label = "Kering";
-      basis = `Peluang maks Open-Meteo ${probMax}%, tidak ada jam dengan ≥3 model hujan.`;
+      basis = `Peluang hujan tertinggi cuma ${probMax}%, dan tidak ada jam yang diprediksi hujan.`;
     } else {
       level = "medium";
       label = "Kemungkinan kecil";
-      basis = `Peluang maks Open-Meteo ${probMax}%, tapi tidak ada jam dengan ≥3 model hujan.`;
+      basis = `Peluang hujan tertinggi ${probMax}%, tapi tidak ada jam yang diprediksi hujan.`;
     }
     return { label, level, basis, range: null, heaviest, totalMm, probMax };
   }
@@ -132,9 +124,12 @@ function buildVerdict(hours, dateStr) {
     level = "low";
     label = "Hujan — keyakinan rendah";
   }
-  basis = `${heaviest.agreement}/5 model sepakat pada jam terderas; peluang Open-Meteo ${heaviest.prob ?? "—"}%.`;
+  basis =
+    heaviest.agreement >= 4
+      ? "Hampir semua sumber prakiraan sepakat akan hujan di jam terderas."
+      : "Sebagian besar sumber prakiraan sepakat akan hujan di jam terderas.";
   if (spreadAtHeaviest > 3) {
-    basis += ` Model berbeda jauh soal jumlahnya (selisih ${spreadAtHeaviest.toFixed(1)} mm).`;
+    basis += ` Tapi sumber-sumber itu beda pendapat soal seberapa deras (selisih ${spreadAtHeaviest.toFixed(1)} mm).`;
   }
 
   return {
@@ -263,10 +258,10 @@ export default function Home() {
   return (
     <main>
       <header className="page-head">
-        <h1>🌧️ Kantor Cuaca</h1>
+        <h1>🌧️ Prediksi Cuaca Cuy</h1>
         <p className="sub">
-          Prakiraan live — Open-Meteo (konsensus 5 model) + BMKG resmi. Tanpa
-          database, data diambil langsung dari sumber setiap kali halaman dibuka.
+          Prakiraan hujan live dari beberapa sumber prakiraan + BMKG resmi. Data
+          diambil langsung setiap kali halaman dibuka.
         </p>
       </header>
 
@@ -375,13 +370,13 @@ export default function Home() {
                         </p>
                       )}
                       <p style={{ margin: "4px 0" }}>
-                        Jam paling deras: <strong>{hourLabel(v.heaviest.time)} WIB</strong> · median{" "}
+                        Jam paling deras: <strong>{hourLabel(v.heaviest.time)} WIB</strong> ·{" "}
                         {(v.heaviest.medianMm ?? 0).toFixed(1)} mm (
                         {rainIntensity(v.heaviest.medianMm)})
                       </p>
                       <p style={{ margin: "4px 0" }}>
-                        Total hari ini: <strong>{v.totalMm.toFixed(1)} mm</strong> (median 5 model) · peluang
-                        maks <strong>{v.probMax}%</strong> (Open-Meteo)
+                        Total hari ini: <strong>{v.totalMm.toFixed(1)} mm</strong> · peluang
+                        tertinggi <strong>{v.probMax}%</strong>
                       </p>
                       <p className="small muted" style={{ margin: "8px 0 0" }}>{v.basis}</p>
                     </>
@@ -392,10 +387,32 @@ export default function Home() {
               ))}
             </div>
             <p className="small muted" style={{ margin: "12px 0 0" }}>
-              Catatan: model prakiraan di Indonesia sering menampilkan hujan 1–3 jam lebih dini dari
-              kenyataan — jam hujan di atas bisa bergeser lebih lambat. % hujan adalah peluang model
-              tunggal Open-Meteo; jumlah mm adalah median 5 model (lihat teknik baca di bawah).
+              Catatan: jam hujan di atas bisa molor 1–3 jam dari yang tertulis. % artinya seberapa
+              yakin bakal hujan, mm artinya seberapa banyak hujannya — baca keduanya bareng
+              (penjelasan lengkap di bawah).
             </p>
+          </section>
+
+          <section className="card">
+            <h2>Prakiraan harian — 4 hari</h2>
+            <div className="day-grid">
+              {(data.daily || []).map((d) => (
+                <div key={d.date} className="day">
+                  <div className="dow">{dayLabel(d.date)}</div>
+                  <div className="big">{(dailyTotals[d.date] || 0).toFixed(1)} mm</div>
+                  <div className="small">
+                    Suhu {d.tempMin != null ? d.tempMin.toFixed(0) : "—"}–
+                    {d.tempMax != null ? d.tempMax.toFixed(0) : "—"}°C
+                  </div>
+                  <div className="small">
+                    Peluang tertinggi {d.probMax != null ? `${d.probMax}%` : "—"}
+                  </div>
+                  <div className="small muted">
+                    Total hujan sehari
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
 
           <section className="card">
@@ -444,7 +461,7 @@ export default function Home() {
                   <div
                     className="bar"
                     style={{ height: `${maxMm24 > 0 ? Math.max(2, ((h.medianMm || 0) / maxMm24) * 100) : 2}%` }}
-                    title={`${hourLabel(h.time)}: median ${(h.medianMm ?? 0).toFixed(1)} mm, peluang ${h.prob ?? "—"}%`}
+                    title={`${hourLabel(h.time)}: ${(h.medianMm ?? 0).toFixed(1)} mm, peluang ${h.prob ?? "—"}%`}
                   />
                   <span className="prob">{h.prob ?? "—"}%</span>
                   <span className="hh">{hourLabel(h.time)}</span>
@@ -452,8 +469,7 @@ export default function Home() {
               ))}
             </div>
             <p className="legend">
-              Batang = hujan median 5 model (mm/jam). Angka di bawah batang = peluang hujan %
-              (Open-Meteo).
+              Batang = jumlah hujan per jam (mm). Angka di bawah batang = peluang hujan %.
             </p>
             <div className="table-scroll">
               <table>
@@ -461,9 +477,9 @@ export default function Home() {
                   <tr>
                     <th>Jam</th>
                     <th className="num">Suhu</th>
-                    <th className="num">Peluang hujan (Open-Meteo)</th>
-                    <th className="num">Median hujan</th>
-                    <th className="num">Model sepakat</th>
+                    <th className="num">Peluang hujan</th>
+                    <th className="num">Jumlah hujan</th>
+                    <th className="num">Sumber sepakat</th>
                     <th>Kondisi</th>
                   </tr>
                 </thead>
@@ -476,73 +492,12 @@ export default function Home() {
                       <td className="num">
                         {h.medianMm != null ? `${h.medianMm.toFixed(1)} mm` : "—"}
                       </td>
-                      <td className="num">{h.agreement}/5</td>
+                      <td className="num">{h.agreement} dari 5</td>
                       <td>{wmoLabel(h.weatherCode)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
-          </section>
-
-          <section className="card">
-            <h2>Rincian per model — 24 jam ke depan (mm/jam)</h2>
-            <p className="small muted" style={{ marginTop: 0 }}>
-              Setiap model membaca atmosfer yang sama dengan cara berbeda. Median (tengah) dipakai
-              supaya satu model yang ekstrem tidak menarik kesimpulan.
-            </p>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Jam</th>
-                    {Object.values(MODEL_LABELS).map((label) => (
-                      <th key={label} className="num">{label}</th>
-                    ))}
-                    <th className="num">Median</th>
-                    <th className="num">Sepakat</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {next24.map((h) => (
-                    <tr key={h.time}>
-                      <td>{hourLabel(h.time)}</td>
-                      {Object.keys(MODEL_LABELS).map((key) => (
-                        <td key={key} className="num">
-                          {h.models?.[key] != null ? h.models[key].toFixed(1) : "—"}
-                        </td>
-                      ))}
-                      <td className="num">
-                        <strong>{h.medianMm != null ? h.medianMm.toFixed(1) : "—"}</strong>
-                      </td>
-                      <td className="num">{h.agreement}/5</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section className="card">
-            <h2>Prakiraan harian — 4 hari</h2>
-            <div className="day-grid">
-              {(data.daily || []).map((d) => (
-                <div key={d.date} className="day">
-                  <div className="dow">{dayLabel(d.date)}</div>
-                  <div className="big">{(dailyTotals[d.date] || 0).toFixed(1)} mm</div>
-                  <div className="small">
-                    Suhu {d.tempMin != null ? d.tempMin.toFixed(0) : "—"}–
-                    {d.tempMax != null ? d.tempMax.toFixed(0) : "—"}°C
-                  </div>
-                  <div className="small">
-                    Peluang maks {d.probMax != null ? `${d.probMax}%` : "—"}
-                    <span className="muted"> (Open-Meteo)</span>
-                  </div>
-                  <div className="small muted">
-                    Total mm = jumlah median per jam (5 model)
-                  </div>
-                </div>
-              ))}
             </div>
           </section>
 
@@ -603,33 +558,27 @@ export default function Home() {
           </section>
 
           <section className="card">
-            <h2>Teknik baca — singkat</h2>
+            <h2>Cara baca halaman ini</h2>
             <ul className="small" style={{ paddingLeft: 20, margin: "0 0 8px" }}>
               <li>
-                <strong>Jumlah hujan (mm) = median 5 model</strong> (ECMWF, GFS, ICON, JMA, MET
-                Norway). Median dipilih supaya satu model yang ekstrem tidak menarik kesimpulan.
+                <strong>% (persen) = seberapa yakin bakal hujan.</strong> 100% artinya hampir
+                pasti hujan. Tapi % bukan ukuran derasnya hujan.
               </li>
               <li>
-                <strong>Peluang hujan (%) = Open-Meteo best_match, satu model saja.</strong>{" "}
-                Angka % <em>tidak</em> dirata-ratakan antar-model — hanya mm yang konsensus. Karena
-                itu % dan mm selalu dibaca berpasangan.
+                <strong>mm = seberapa banyak hujannya.</strong> 0,1–1,5 mm per jam itu gerimis
+                atau hujan ringan, 2–6 mm sedang, 7–15 mm lebat, di atas 15 mm sangat lebat.
               </li>
               <li>
-                <strong>% tinggi + mm kecil = gerimis hampir pasti.</strong> % rendah + mm besar =
-                badai hit-or-miss. % bukan ukuran derasnya hujan. Laju: 0,1–1,5 mm/jam ringan, 2–6
-                sedang, 7–15 lebat, &gt;15 sangat lebat.
+                <strong>Baca % dan mm bareng.</strong> % tinggi tapi mm kecil = gerimis hampir
+                pasti turun. % rendah tapi mm besar = bisa hujan deras, tapi belum tentu kena
+                kamu.
               </li>
               <li>
-                <strong>Jam hujan = jam di mana ≥3 dari 5 model memberi hujan</strong> (≥0,1 mm),
-                bukan satu jam tertentu dari satu model.
+                <strong>Jam hujan bisa molor 1–3 jam</strong> dari yang tertulis di halaman ini.
               </li>
               <li>
-                <strong>Model sering hujan 1–3 jam lebih dini</strong> di Indonesia dan terlalu
-                sering gerimis — jam hujan di vonis bisa bergeser lebih lambat dari yang tertulis.
-              </li>
-              <li>
-                <strong>Radar lebih bisa dipercaya daripada model untuk 0–3 jam ke depan.</strong>{" "}
-                Untuk peringatan dini 0–6 jam, BMKG punya bobot tertinggi.
+                <strong>Untuk 0–3 jam ke depan, lihat radar di atas</strong> — itu lebih bisa
+                dipercaya daripada angka prakiraan. BMKG adalah prakiraan resmi.
               </li>
             </ul>
           </section>
@@ -638,13 +587,12 @@ export default function Home() {
             <p>
               Sumber data:{" "}
               <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>{" "}
-              (prakiraan &amp; % hujan — model best_match; median 5 model: ECMWF, GFS, ICON, JMA,
-              MET Norway) ·{" "}
+              (prakiraan &amp; peluang hujan) ·{" "}
               <a href="https://www.bmkg.go.id/" target="_blank" rel="noreferrer">BMKG</a>{" "}
-              (prakiraan resmi per kelurahan) ·{" "}
+              (prakiraan resmi) ·{" "}
               <a href="https://www.windy.com/" target="_blank" rel="noreferrer">Windy</a>{" "}
-              (radar hujan live). Tidak ada API key, tidak ada database — semua data diambil live
-              saat halaman dibuka.
+              (radar hujan live). Semua data diambil langsung dari sumber setiap kali halaman
+              dibuka.
             </p>
           </footer>
         </>
