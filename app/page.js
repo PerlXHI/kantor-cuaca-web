@@ -60,6 +60,37 @@ function wmoLabel(code) {
   return map[code] ?? "—";
 }
 
+// Kondisi cuaca dalam 5 kata kunci visual: cerah, berawan, gerimis, hujan, lebat.
+function conditionOfCode(code) {
+  if (code == null) return "berawan";
+  if (code === 0 || code === 1) return "cerah";
+  if (code === 2 || code === 3 || code === 45 || code === 48) return "berawan";
+  if (code === 51 || code === 53 || code === 55) return "gerimis";
+  if (code === 95 || code === 96 || code === 99) return "lebat";
+  return "hujan";
+}
+
+function intensityOf(mm) {
+  if (mm == null || mm < 0.1) return "none";
+  if (mm < 2) return "ringan";
+  if (mm < 7) return "sedang";
+  if (mm < 16) return "lebat";
+  return "sangat";
+}
+
+function dayCondition(dateStr, hours) {
+  const dayHours = hours.filter((h) => h.time.slice(0, 10) === dateStr);
+  if (!dayHours.length) return "berawan";
+  const maxMm = Math.max(...dayHours.map((h) => h.medianMm || 0));
+  if (maxMm >= 7) return "lebat";
+  if (maxMm >= 2) return "hujan";
+  if (maxMm >= 0.1) return "gerimis";
+  const noon =
+    dayHours.find((h) => h.time.slice(11, 13) === "12") ||
+    dayHours[Math.floor(dayHours.length / 2)];
+  return conditionOfCode(noon?.weatherCode);
+}
+
 // Vonis satu hari: rentang jam hujan (≥3 dari 5 model memberi hujan),
 // jam paling deras, dan tingkat keyakinan.
 function buildVerdict(hours, dateStr) {
@@ -152,6 +183,162 @@ function buildVerdict(hours, dateStr) {
     totalMm,
     probMax,
   };
+}
+
+// Glyph cuaca SVG datar, satu warna (currentColor). Tanpa emoji.
+function Glyph({ kind, size = 40 }) {
+  const p = { width: size, height: size, viewBox: "0 0 48 48", fill: "currentColor", "aria-hidden": true };
+  if (kind === "cerah") {
+    return (
+      <svg {...p}>
+        <circle cx="24" cy="24" r="10" />
+        {Array.from({ length: 8 }).map((_, i) => {
+          const a = (i * Math.PI) / 4;
+          return (
+            <line
+              key={i}
+              x1={24 + Math.cos(a) * 15}
+              y1={24 + Math.sin(a) * 15}
+              x2={24 + Math.cos(a) * 20}
+              y2={24 + Math.sin(a) * 20}
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          );
+        })}
+      </svg>
+    );
+  }
+  const cloud = (
+    <>
+      <circle cx="17" cy="25" r="8" />
+      <circle cx="27" cy="19" r="9" />
+      <circle cx="36" cy="26" r="7" />
+      <rect x="11" y="23" width="30" height="11" rx="5.5" />
+    </>
+  );
+  if (kind === "berawan") return <svg {...p}>{cloud}</svg>;
+  if (kind === "gerimis")
+    return (
+      <svg {...p}>
+        {cloud}
+        <circle cx="18" cy="41" r="1.8" />
+        <circle cx="27" cy="43" r="1.8" />
+        <circle cx="36" cy="41" r="1.8" />
+      </svg>
+    );
+  if (kind === "lebat")
+    return (
+      <svg {...p}>
+        {cloud}
+        <polygon points="26,34 18,44 23,44 19,52 31,40 25,40 31,34" />
+      </svg>
+    );
+  return (
+    <svg {...p}>
+      {cloud}
+      <line x1="18" y1="38" x2="16" y2="44" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+      <line x1="27" y1="38" x2="25" y2="44" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+      <line x1="36" y1="38" x2="34" y2="44" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// Ilustrasi langit datar untuk hero — berubah ikut kondisi.
+function SkyScene({ condition }) {
+  const ink = "#1b1611";
+  const cream = "#fcf8ec";
+  const cloud = (x, y, s, fill) => (
+    <g transform={`translate(${x} ${y}) scale(${s})`} fill={fill}>
+      <circle cx="0" cy="0" r="26" />
+      <circle cx="26" cy="-13" r="30" />
+      <circle cx="54" cy="0" r="24" />
+      <rect x="-26" y="-2" width="106" height="30" rx="15" />
+    </g>
+  );
+  const sun = (x, y, r, fill) => (
+    <g fill={fill} stroke={fill} strokeWidth="7" strokeLinecap="round">
+      <circle cx={x} cy={y} r={r} stroke="none" />
+      {Array.from({ length: 8 }).map((_, i) => {
+        const a = (i * Math.PI) / 4;
+        return (
+          <line
+            key={i}
+            x1={x + Math.cos(a) * (r + 13)}
+            y1={y + Math.sin(a) * (r + 13)}
+            x2={x + Math.cos(a) * (r + 26)}
+            y2={y + Math.sin(a) * (r + 26)}
+          />
+        );
+      })}
+    </g>
+  );
+  const drops = (xs, y, cls) =>
+    xs.map((x, i) => (
+      <line
+        key={i}
+        className={`drop d${(i % 5) + 1}`}
+        x1={x}
+        y1={y}
+        x2={x - 3}
+        y2={y + 20}
+        stroke={ink}
+        strokeWidth="5"
+        strokeLinecap="round"
+      />
+    ));
+  return (
+    <svg viewBox="0 0 420 240" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      {condition === "cerah" && (
+        <>
+          {sun(300, 92, 46, ink)}
+          {cloud(30, 168, 0.9, cream)}
+        </>
+      )}
+      {condition === "berawan" && (
+        <>
+          {sun(300, 70, 26, ink)}
+          {cloud(30, 110, 1.15, cream)}
+          {cloud(210, 175, 0.8, cream)}
+        </>
+      )}
+      {condition === "gerimis" && (
+        <>
+          {cloud(90, 92, 1.25, cream)}
+          <g fill={ink}>
+            <circle cx="90" cy="155" r="5" />
+            <circle cx="120" cy="155" r="5" />
+            <circle cx="150" cy="155" r="5" />
+            <circle cx="180" cy="155" r="5" />
+          </g>
+        </>
+      )}
+      {condition === "hujan" && (
+        <>
+          {cloud(90, 82, 1.25, ink)}
+          {drops([75, 110, 145, 180], 130)}
+        </>
+      )}
+      {condition === "lebat" && (
+        <>
+          {cloud(90, 78, 1.25, ink)}
+          <polygon points="178,108 152,158 168,158 154,198 198,138 180,138 196,108" fill={cream} />
+          {drops([75, 105, 135], 130)}
+        </>
+      )}
+    </svg>
+  );
+}
+
+function WarnIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2 L23 21 H1 Z" fill="currentColor" />
+      <rect x="11" y="8" width="2.4" height="7" fill="#fbefe6" />
+      <circle cx="12.2" cy="18" r="1.4" fill="#fbefe6" />
+    </svg>
+  );
 }
 
 export default function Home() {
@@ -255,19 +442,77 @@ export default function Home() {
   }
   const maxMm24 = Math.max(0, ...next24.map((h) => h.medianMm || 0));
 
+  // Hero: ikuti vonis hari ini — kalau hujan diprakirakan, ilustrasi + latar
+  // ikut hujan (bukan kondisi jam ini saja, supaya tidak kontradiksi).
+  const nowHour = next24[0];
+  const heroCond = verdictToday?.range
+    ? (verdictToday.heaviest?.medianMm ?? 0) >= 7
+      ? "lebat"
+      : "hujan"
+    : !nowHour
+      ? "berawan"
+      : conditionOfCode(nowHour.weatherCode);
+  const tempNow =
+    nowHour?.temp != null
+      ? Math.round(nowHour.temp)
+      : data?.daily?.[0]?.tempMax != null
+        ? Math.round(data.daily[0].tempMax)
+        : null;
+  const heroLine = !verdictToday
+    ? ""
+    : !verdictToday.range
+      ? verdictToday.label === "Kering"
+        ? "Tidak hujan hari ini"
+        : "Mungkin hujan"
+      : `Hujan ${verdictToday.range} WIB`;
+  const umbrella = !verdictToday
+    ? "Belum ada data."
+    : !verdictToday.range
+      ? verdictToday.label === "Kering"
+        ? "Tidak — hari ini kering."
+        : `Mungkin — peluang hujan tertinggi ${verdictToday.probMax}%.`
+      : `Ya — hujan jam ${verdictToday.range} WIB, paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
+
+  // Banner hujan lebat: hanya bila diprakirakan hujan lebat hari ini.
+  const modelHeavy = (verdictToday?.heaviest?.medianMm ?? 0) >= 7;
+  const bmkgHeavy = !!data?.bmkg?.cuaca
+    ?.filter((c) => c.localDatetime && c.localDatetime >= nowLocal)
+    .slice(0, 8)
+    .some((c) => /lebat/i.test(c.category || ""));
+  const heavyAlert = modelHeavy || bmkgHeavy;
+  const alertText = modelHeavy
+    ? `Paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB (${(verdictToday.heaviest.medianMm ?? 0).toFixed(1)} mm — ${rainIntensity(verdictToday.heaviest.medianMm)}). Hati-hati di jalan, dan tunda jemuran.`
+    : "BMKG memprakirakan hujan lebat dalam 24 jam ke depan. Hati-hati di jalan.";
+
+  // Nama tempat BMKG: desa dan kotkab bisa sama ("Sukoharjo, Sukoharjo") —
+  // tampilkan sekali saja.
+  const bmkgPlace = (() => {
+    const l = data?.bmkg?.lokasi;
+    if (!l) return "";
+    const parts = [l.desa || l.kecamatan || "", l.kotkab || ""].filter(Boolean);
+    return parts
+      .filter((p, i) => parts.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === i)
+      .join(", ");
+  })();
+
+  const readTime = data?.fetchedAt
+    ? new Date(data.fetchedAt).toLocaleString("id-ID", {
+        timeZone: data.timezone || "Asia/Jakarta",
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+
   return (
     <main>
-      <header className="page-head">
-        <h1>🌧️ Prediksi Cuaca Cuy</h1>
-        <p className="sub">
-          Prakiraan hujan live dari beberapa sumber prakiraan + BMKG resmi. Data
-          diambil langsung setiap kali halaman dibuka.
-        </p>
-      </header>
-
-      <section className="card">
-        <h2>Lokasi</h2>
-        <div className="row">
+      <header className="topbar">
+        <h1 className="wordmark">
+          Prediksi Cuaca <span className="cuy">Cuy</span>
+        </h1>
+        <div className="loc-tools">
           {PRESETS.map((p) => (
             <button
               key={p.name}
@@ -281,7 +526,7 @@ export default function Home() {
           <div className="search-wrap">
             <input
               type="search"
-              placeholder="Cari tempat lain… (mis. Solo, Semarang)"
+              placeholder="Cari tempat lain…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => results.length && setShowResults(true)}
@@ -312,117 +557,148 @@ export default function Home() {
             )}
           </div>
           <button type="button" className="btn" onClick={() => load(loc)} disabled={loading}>
-            {loading ? "Memuat…" : "↻ Refresh"}
+            {loading ? "Memuat…" : "Muat ulang"}
           </button>
         </div>
-        <p className="small muted" style={{ margin: "10px 0 0" }}>
-          Lokasi saat ini: <strong style={{ color: "var(--ink)" }}>{loc.name}</strong>
-          {loc.note ? ` (${loc.note})` : ""} · {loc.lat.toFixed(4)}, {loc.lon.toFixed(4)}
-          {data?.fetchedAt && (
-            <>
-              {" "}· Dibaca{" "}
-              {new Date(data.fetchedAt).toLocaleString("id-ID", {
-                timeZone: data.timezone || "Asia/Jakarta",
-                weekday: "short",
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}{" "}
-              WIB
-            </>
-          )}
+      </header>
+
+      <p className="loc-line">
+        Lokasi saat ini: <strong>{loc.name}</strong>
+        {loc.note ? ` (${loc.note})` : ""} · {loc.lat.toFixed(4)}, {loc.lon.toFixed(4)}
+      </p>
+      {error && <div className="err">Gagal memuat data: {error}</div>}
+      {data?.errors && (
+        <p className="small" style={{ color: "var(--alert-red)", margin: "10px 0 0" }}>
+          Sebagian sumber gagal dibaca:{" "}
+          {Object.entries(data.errors).map(([k, v]) => `${k}: ${v}`).join("; ")}
         </p>
-        {error && <div className="err" style={{ marginTop: 12 }}>Gagal memuat data: {error}</div>}
-        {data?.errors && (
-          <p className="small" style={{ color: "var(--warn)", margin: "10px 0 0" }}>
-            Sebagian sumber gagal dibaca:{" "}
-            {Object.entries(data.errors).map(([k, v]) => `${k}: ${v}`).join("; ")}
-          </p>
-        )}
-      </section>
+      )}
 
       {loading && !data && <p className="loading">Memuat prakiraan…</p>}
 
       {data && (
         <>
-          <section className="card">
+          {heavyAlert && (
+            <div className="alert" role="alert">
+              <h2>
+                <WarnIcon /> Hujan lebat hari ini
+              </h2>
+              <p>{alertText}</p>
+            </div>
+          )}
+
+          <section className="hero" data-condition={heroCond} aria-label="Cuaca saat ini">
+            <div className="hero-sky" aria-hidden="true">
+              <SkyScene condition={heroCond} />
+            </div>
+            <div className="hero-inner">
+              {tempNow != null && (
+                <p className="hero-temp">
+                  {tempNow}
+                  <span className="deg">°</span>
+                </p>
+              )}
+              <p className="hero-cond">{heroLine}</p>
+              <p className="hero-advice">
+                <strong>Perlu payung?</strong> {umbrella}
+              </p>
+              <p className="hero-meta">
+                {loc.name} · {todayStr ? dayLabel(todayStr) : ""}
+                {readTime ? ` · Dibaca ${readTime} WIB` : ""}
+              </p>
+            </div>
+          </section>
+
+          <section className="block" aria-label="Vonis">
             <h2>Vonis</h2>
-            <div className="verdict-grid">
-              {[
-                { title: `Hari ini — ${todayStr ? dayLabel(todayStr) : ""}`, v: verdictToday },
-                { title: `Besok — ${tomorrowDate ? dayLabel(tomorrowDate) : ""}`, v: verdictTomorrow },
-              ].map(({ title, v }) => (
-                <div key={title} className="verdict">
-                  <div className="muted small">{title}</div>
+            {[
+              { day: "Hari ini", date: todayStr, v: verdictToday },
+              { day: "Besok", date: tomorrowDate, v: verdictTomorrow },
+            ].map(({ day, date, v }) => (
+              <div key={day} className="verdict-row">
+                <div className="verdict-day">
+                  {day}
+                  <span>{date ? dayLabel(date) : ""}</span>
+                </div>
+                <div className="verdict-body">
                   {v ? (
                     <>
-                      <div className="big">{v.label}</div>
-                      <span className={`pill ${v.level === "high" ? "high" : v.level === "medium" ? "medium" : v.label === "Kering" ? "dry" : "low"}`}>
-                        {v.level === "high" ? "Keyakinan tinggi" : v.level === "medium" ? "Keyakinan sedang" : "Keyakinan rendah"}
-                      </span>
+                      <p className="verdict-big">{v.label}</p>
+                      <p className="verdict-conf">
+                        Keyakinan{" "}
+                        {v.level === "high"
+                          ? "tinggi"
+                          : v.level === "medium"
+                            ? "sedang"
+                            : "rendah"}
+                      </p>
                       {v.range && (
-                        <p style={{ margin: "8px 0 4px" }}>
+                        <p>
                           Jam hujan paling mungkin: <strong>{v.range} WIB</strong>
                           {v.blocks && v.blocks.length > 1 && (
-                            <span className="muted small"> (juga {v.blocks.slice(1).join(", ")})</span>
+                            <span className="muted"> (juga {v.blocks.slice(1).join(", ")})</span>
                           )}
                         </p>
                       )}
-                      <p style={{ margin: "4px 0" }}>
+                      <p>
                         Jam paling deras: <strong>{hourLabel(v.heaviest.time)} WIB</strong> ·{" "}
                         {(v.heaviest.medianMm ?? 0).toFixed(1)} mm (
                         {rainIntensity(v.heaviest.medianMm)})
                       </p>
-                      <p style={{ margin: "4px 0" }}>
-                        Total hari ini: <strong>{v.totalMm.toFixed(1)} mm</strong> · peluang
-                        tertinggi <strong>{v.probMax}%</strong>
+                      <p>
+                        Total {day === "Hari ini" ? "hari ini" : "besok"}:{" "}
+                        <strong>{v.totalMm.toFixed(1)} mm</strong> · peluang tertinggi{" "}
+                        <strong>{v.probMax}%</strong>
                       </p>
-                      <p className="small muted" style={{ margin: "8px 0 0" }}>{v.basis}</p>
+                      <p className="verdict-basis">{v.basis}</p>
                     </>
                   ) : (
                     <p className="muted">Tidak ada data untuk hari ini.</p>
                   )}
                 </div>
-              ))}
-            </div>
-            <p className="small muted" style={{ margin: "12px 0 0" }}>
+              </div>
+            ))}
+            <p className="note-inline">
               Catatan: jam hujan di atas bisa molor 1–3 jam dari yang tertulis. % artinya seberapa
               yakin bakal hujan, mm artinya seberapa banyak hujannya — baca keduanya bareng
               (penjelasan lengkap di bawah).
             </p>
           </section>
 
-          <section className="card">
+          <section className="block" aria-label="Prakiraan harian">
             <h2>Prakiraan harian — 4 hari</h2>
-            <div className="day-grid">
-              {(data.daily || []).map((d) => (
-                <div key={d.date} className="day">
-                  <div className="dow">{dayLabel(d.date)}</div>
-                  <div className="big">{(dailyTotals[d.date] || 0).toFixed(1)} mm</div>
-                  <div className="small">
-                    Suhu {d.tempMin != null ? d.tempMin.toFixed(0) : "—"}–
-                    {d.tempMax != null ? d.tempMax.toFixed(0) : "—"}°C
+            <div className="days">
+              {(data.daily || []).map((d) => {
+                const cond = dayCondition(d.date, hours);
+                return (
+                  <div key={d.date} className="day-block" data-condition={cond}>
+                    <span className="day-glyph">
+                      <Glyph kind={cond} size={36} />
+                    </span>
+                    <div className="dow">{dayLabel(d.date)}</div>
+                    <div className="big">
+                      {(dailyTotals[d.date] || 0).toFixed(1)} <span>mm</span>
+                    </div>
+                    <div className="meta">
+                      Suhu {d.tempMin != null ? d.tempMin.toFixed(0) : "—"}–
+                      {d.tempMax != null ? d.tempMax.toFixed(0) : "—"}°C
+                    </div>
+                    <div className="meta">
+                      Peluang tertinggi {d.probMax != null ? `${d.probMax}%` : "—"}
+                    </div>
                   </div>
-                  <div className="small">
-                    Peluang tertinggi {d.probMax != null ? `${d.probMax}%` : "—"}
-                  </div>
-                  <div className="small muted">
-                    Total hujan sehari
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 
-          <section className="card">
+          <section className="block" aria-label="Radar hujan live">
             <h2>
-              Radar hujan live
-              <span className="badge">Windy</span>
+              Radar hujan live <span className="badge">Windy</span>
             </h2>
-            <div className="row" style={{ marginBottom: 10 }}>
+            <div className="row" style={{ marginBottom: 12 }}>
               <button type="button" className="btn" onClick={() => setRadarKey((k) => k + 1)}>
-                ↻ Muat ulang radar
+                Muat ulang radar
               </button>
               <span className="small muted">
                 Memuat ulang otomatis tiap 10 menit. Animasi radar 1 jam terakhir.
@@ -442,24 +718,28 @@ export default function Home() {
               tidak tersedia — peta yang kosong <strong>bukan berarti tidak ada hujan</strong>. Radar
               resmi BMKG hanya tersedia di aplikasi <strong>Info BMKG</strong>.
             </div>
-            <p className="small" style={{ margin: "10px 0 0" }}>
+            <p className="small" style={{ margin: "12px 0 0" }}>
               <a href={windyFull} target="_blank" rel="noreferrer">
-                Buka radar Windy layar penuh ↗
+                Buka radar Windy layar penuh
               </a>
               {" · "}
               <a href="https://www.bmkg.go.id/" target="_blank" rel="noreferrer">
-                Radar BMKG (aplikasi Info BMKG) ↗
+                Radar BMKG (aplikasi Info BMKG)
               </a>
             </p>
           </section>
 
-          <section className="card">
+          <section className="block" aria-label="Per jam">
             <h2>Per jam — 24 jam ke depan</h2>
             <div className="chart" aria-hidden="true">
               {next24.map((h) => (
-                <div key={h.time} className="bar-col">
+                <div
+                  key={h.time}
+                  className={`bar-col${(h.medianMm ?? 0) >= 0.1 ? " rain" : ""}`}
+                >
                   <div
                     className="bar"
+                    data-intensity={intensityOf(h.medianMm)}
                     style={{ height: `${maxMm24 > 0 ? Math.max(2, ((h.medianMm || 0) / maxMm24) * 100) : 2}%` }}
                     title={`${hourLabel(h.time)}: ${(h.medianMm ?? 0).toFixed(1)} mm, peluang ${h.prob ?? "—"}%`}
                   />
@@ -470,6 +750,16 @@ export default function Home() {
             </div>
             <p className="legend">
               Batang = jumlah hujan per jam (mm). Angka di bawah batang = peluang hujan %.
+              <span className="swatch" style={{ background: "var(--bar-none)" }} />
+              0 mm
+              <span className="swatch" style={{ background: "var(--bar-ringan)" }} />
+              di bawah 2 mm
+              <span className="swatch" style={{ background: "var(--bar-sedang)" }} />
+              2–7 mm
+              <span className="swatch" style={{ background: "var(--bar-lebat)" }} />
+              7–15 mm
+              <span className="swatch" style={{ background: "var(--bar-sangat)" }} />
+              di atas 15 mm
             </p>
             <div className="table-scroll">
               <table>
@@ -493,7 +783,12 @@ export default function Home() {
                         {h.medianMm != null ? `${h.medianMm.toFixed(1)} mm` : "—"}
                       </td>
                       <td className="num">{h.agreement} dari 5</td>
-                      <td>{wmoLabel(h.weatherCode)}</td>
+                      <td>
+                        <span className="cell-glyph">
+                          <Glyph kind={conditionOfCode(h.weatherCode)} size={18} />
+                        </span>
+                        {wmoLabel(h.weatherCode)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -501,15 +796,10 @@ export default function Home() {
             </div>
           </section>
 
-          <section className="card">
+          <section className="block" aria-label="BMKG resmi">
             <h2>
               BMKG resmi
-              {data.bmkg?.lokasi && (
-                <span className="badge">
-                  {data.bmkg.lokasi.desa || data.bmkg.lokasi.kecamatan || ""}
-                  {data.bmkg.lokasi.kotkab ? `, ${data.bmkg.lokasi.kotkab}` : ""}
-                </span>
-              )}
+              {bmkgPlace && <span className="badge">{bmkgPlace}</span>}
             </h2>
             {data.bmkg ? (
               <>
@@ -557,9 +847,9 @@ export default function Home() {
             )}
           </section>
 
-          <section className="card">
+          <section className="block" aria-label="Cara baca halaman ini">
             <h2>Cara baca halaman ini</h2>
-            <ul className="small" style={{ paddingLeft: 20, margin: "0 0 8px" }}>
+            <ul className="guide">
               <li>
                 <strong>% (persen) = seberapa yakin bakal hujan.</strong> 100% artinya hampir
                 pasti hujan. Tapi % bukan ukuran derasnya hujan.
