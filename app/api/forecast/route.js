@@ -31,6 +31,75 @@ async function fetchJson(url, timeoutMs = 15000) {
   }
 }
 
+// yr.no / MET Norway (Locationforecast 2.0, endpoint `complete`) — sumber
+// PEMBANDING saja (Opsi A, §9.4): bukan input Vonis. Syarat ToS MET Norway:
+// koordinat 4 desimal, User-Agent pengenal aplikasi, hormati header Expires
+// (cache di memori — jangan fetch ulang sebelum kedaluwarsa). Bila gagal /
+// 403, seksi pembanding disembunyikan (fallback §5); Vonis tidak ikut gagal.
+// Catatan live 2026-12-09: untuk Jawa, API tidak mengembalikan
+// probability_of_precipitation (hanya wilayah Nordik) — field itu diambil
+// bila ada, null bila tidak ada.
+const YRNO_UA = "PrediksiCuacaCuy/1.0 (prediksicuy.vercel.app)";
+const yrnoCache = new Map(); // key "lat,lon" (4 desimal) -> { expiresAt, data }
+
+async function fetchYrno(lat, lon, days) {
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  const cached = yrnoCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.data;
+  const url =
+    "https://api.met.no/weatherapi/locationforecast/2.0/complete" +
+    `?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { "User-Agent": YRNO_UA },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    const expires = res.headers.get("expires");
+    const parsed = expires ? Date.parse(expires) : NaN;
+    const expiresAt = Number.isFinite(parsed)
+      ? parsed
+      : Date.now() + 30 * 60 * 1000;
+    const until = Date.now() + days * 24 * 60 * 60 * 1000;
+    const timeseries = (json.properties?.timeseries || [])
+      .filter((t) => {
+        const ms = Date.parse(t.time);
+        return Number.isFinite(ms) && ms <= until;
+      })
+      .map((t) => ({
+        time: t.time,
+        temp: t.data?.instant?.details?.air_temperature ?? null,
+        precip1h:
+          t.data?.next_1_hours?.details?.precipitation_amount ?? null,
+        prob1h:
+          t.data?.next_1_hours?.details?.probability_of_precipitation ??
+          null,
+        precip6h:
+          t.data?.next_6_hours?.details?.precipitation_amount ?? null,
+        prob6h:
+          t.data?.next_6_hours?.details?.probability_of_precipitation ??
+          null,
+        symbol:
+          t.data?.next_1_hours?.summary?.symbol_code ??
+          t.data?.next_6_hours?.summary?.symbol_code ??
+          null,
+      }));
+    const data = {
+      fetchedAt: new Date().toISOString(),
+      expires: expires || null,
+      timeseries,
+    };
+    if (yrnoCache.size > 50) yrnoCache.clear();
+    yrnoCache.set(key, { expiresAt, data });
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // GET /api/forecast?lat=-7.68&lon=110.83&adm4=33.11.04.1012&days=4
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
@@ -72,7 +141,7 @@ export async function GET(request) {
     ? `https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=${encodeURIComponent(adm4)}`
     : null;
 
-  const [best, models, bmkg] = await Promise.all([
+  const [best, models, bmkg, yrno] = await Promise.all([
     fetchJson(bestUrl).catch((e) => {
       errors.openmeteo = String(e.message || e);
       return null;
@@ -87,6 +156,10 @@ export async function GET(request) {
           return null;
         })
       : Promise.resolve(null),
+    fetchYrno(lat, lon, days).catch((e) => {
+      errors.yrno = String(e.message || e);
+      return null;
+    }),
   ]);
 
   if (!best) {
@@ -185,6 +258,7 @@ export async function GET(request) {
     hours,
     daily,
     bmkg: bmkgOut,
+    yrno: yrno || null,
     errors: Object.keys(errors).length ? errors : null,
   });
 }

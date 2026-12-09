@@ -2,16 +2,24 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+// 13 kota preset sekitar Magelang, urutan jarak terdekat dari Magelang
+// (spec §2, D4); label nama pendek (D5); Magelang default (D3).
+// Koordinat Open-Meteo Geocoding API; adm4 BMKG terverifikasi (§3/§3.5)
+// — pakai apa adanya, jangan "dikoreksi" ke penomoran Kemendagri (§3.3).
 const PRESETS = [
-  { name: "Sukoharjo", lat: -7.6833, lon: 110.8333, adm4: "33.11.04.1012" },
-  {
-    name: "Kota Yogyakarta",
-    lat: -7.7956,
-    lon: 110.3695,
-    adm4: "34.71.10.1001",
-    note: "Kel. Ngupasan",
-  },
-  { name: "Kota Magelang", lat: -7.4706, lon: 110.2178, adm4: "33.71.03.1004" },
+  { name: "Magelang", lat: -7.47056, lon: 110.21778, adm4: "33.71.03.1004" },
+  { name: "Borobudur", lat: -7.60111, lon: 110.20444, adm4: "33.08.02.2011" },
+  { name: "Temanggung", lat: -7.31917, lon: 110.19278, adm4: "33.23.03.1001" },
+  { name: "Yogyakarta", lat: -7.80139, lon: 110.36472, adm4: "34.71.10.1001" },
+  { name: "Wonosobo", lat: -7.35889, lon: 109.90306, adm4: "33.07.09.1021" },
+  { name: "Salatiga", lat: -7.33194, lon: 110.49278, adm4: "33.73.01.1003" },
+  { name: "Boyolali", lat: -7.53306, lon: 110.59583, adm4: "33.09.05.1002" },
+  { name: "Purworejo", lat: -7.71139, lon: 110.01028, adm4: "33.06.06.1017" },
+  { name: "Klaten", lat: -7.70583, lon: 110.60639, adm4: "33.10.25.1003" },
+  { name: "Semarang", lat: -6.99306, lon: 110.42083, adm4: "33.74.01.1010" },
+  { name: "Solo", lat: -7.55611, lon: 110.83167, adm4: "33.72.03.1006" },
+  { name: "Sukoharjo", lat: -7.6725, lon: 110.83806, adm4: "33.11.04.1012" },
+  { name: "Kebumen", lat: -7.66861, lon: 109.65361, adm4: "33.05.12.1024" },
 ];
 
 function hourLabel(t) {
@@ -347,9 +355,6 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [radarKey, setRadarKey] = useState(0);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
-  const [showResults, setShowResults] = useState(false);
   const reqId = useRef(0);
 
   const load = useCallback(async (l) => {
@@ -386,30 +391,8 @@ export default function Home() {
     return () => clearInterval(t);
   }, []);
 
-  // Pencarian lokasi (debounce).
-  useEffect(() => {
-    if (query.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    const t = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`);
-        const json = await res.json();
-        setResults(json.results || []);
-        setShowResults(true);
-      } catch {
-        setResults([]);
-      }
-    }, 400);
-    return () => clearTimeout(t);
-  }, [query]);
-
   const pickLocation = (l) => {
     setLoc(l);
-    setQuery("");
-    setResults([]);
-    setShowResults(false);
     setRadarKey((k) => k + 1);
   };
 
@@ -495,6 +478,22 @@ export default function Home() {
       .join(", ");
   })();
 
+  // Yr.no (pembanding): ubah waktu UTC ke jam lokal lokasi, tampilkan
+  // 12 jam ke depan. Peluang hujan yr.no tidak tersedia untuk Jawa
+  // (hanya wilayah Nordik) — kolomnya muncul hanya bila ada datanya.
+  const yrnoRows = (() => {
+    if (!data?.yrno?.timeseries) return [];
+    const off = (data.utcOffsetSeconds ?? 25200) * 1000;
+    return data.yrno.timeseries
+      .map((t) => ({
+        ...t,
+        local: new Date(new Date(t.time).getTime() + off).toISOString().slice(0, 16),
+      }))
+      .filter((t) => t.local >= nowLocal)
+      .slice(0, 12);
+  })();
+  const yrnoHasProb = yrnoRows.some((t) => t.prob1h != null);
+
   const readTime = data?.fetchedAt
     ? new Date(data.fetchedAt).toLocaleString("id-ID", {
         timeZone: data.timezone || "Asia/Jakarta",
@@ -523,39 +522,6 @@ export default function Home() {
               {p.name}
             </button>
           ))}
-          <div className="search-wrap">
-            <input
-              type="search"
-              placeholder="Cari tempat lain…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => results.length && setShowResults(true)}
-              onBlur={() => setTimeout(() => setShowResults(false), 200)}
-            />
-            {showResults && results.length > 0 && (
-              <div className="search-results">
-                {results.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onMouseDown={() =>
-                      pickLocation({
-                        name: r.name,
-                        lat: r.latitude,
-                        lon: r.longitude,
-                        adm4: null,
-                      })
-                    }
-                  >
-                    {r.name}
-                    {r.admin2 ? `, ${r.admin2}` : ""}
-                    {r.admin1 ? `, ${r.admin1}` : ""}
-                    {r.country ? ` — ${r.country}` : ""}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
           <button type="button" className="btn" onClick={() => load(loc)} disabled={loading}>
             {loading ? "Memuat…" : "Muat ulang"}
           </button>
@@ -563,8 +529,8 @@ export default function Home() {
       </header>
 
       <p className="loc-line">
-        Lokasi saat ini: <strong>{loc.name}</strong>
-        {loc.note ? ` (${loc.note})` : ""} · {loc.lat.toFixed(4)}, {loc.lon.toFixed(4)}
+        Lokasi saat ini: <strong>{loc.name}</strong> · {loc.lat.toFixed(4)},{" "}
+        {loc.lon.toFixed(4)}
       </p>
       {error && <div className="err">Gagal memuat data: {error}</div>}
       {data?.errors && (
@@ -841,11 +807,56 @@ export default function Home() {
               </>
             ) : (
               <p className="muted">
-                BMKG resmi hanya tersedia untuk Sukoharjo, Kota Yogyakarta, dan Kota Magelang. Pilih
-                salah satu dari tiga lokasi di atas untuk melihat prakiraan BMKG.
+                Data BMKG tidak tersedia untuk kota ini saat ini. Prakiraan Open-Meteo di atas
+                tetap tampil penuh.
               </p>
             )}
           </section>
+
+          {data.yrno && (
+            <section className="block" aria-label="Yr.no Norwegia">
+              <h2>
+                Yr.no (Norwegia) <span className="badge">Pembanding</span>
+              </h2>
+              <p className="small muted" style={{ marginTop: 0 }}>
+                Prakiraan pembanding dari Norwegia — bukan yang menentukan Vonis di atas.
+              </p>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Waktu</th>
+                      <th className="num">Suhu</th>
+                      <th className="num">Hujan / 1 jam</th>
+                      {yrnoHasProb && <th className="num">Peluang hujan</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {yrnoRows.map((t) => (
+                      <tr key={t.time}>
+                        <td>
+                          {t.local.slice(0, 10)} {t.local.slice(11, 16)}
+                        </td>
+                        <td className="num">{t.temp != null ? `${t.temp.toFixed(1)}°C` : "—"}</td>
+                        <td className="num">
+                          {t.precip1h != null ? `${t.precip1h.toFixed(1)} mm` : "—"}
+                        </td>
+                        {yrnoHasProb && (
+                          <td className="num">{t.prob1h != null ? `${t.prob1h}%` : "—"}</td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="small muted" style={{ margin: "12px 0 0" }}>
+                Data from MET Norway (CC BY 4.0) —{" "}
+                <a href="https://www.yr.no/" target="_blank" rel="noreferrer">
+                  yr.no
+                </a>
+              </p>
+            </section>
+          )}
 
           <section className="block" aria-label="Cara baca halaman ini">
             <h2>Cara baca halaman ini</h2>
@@ -881,7 +892,9 @@ export default function Home() {
               <a href="https://www.bmkg.go.id/" target="_blank" rel="noreferrer">BMKG</a>{" "}
               (prakiraan resmi) ·{" "}
               <a href="https://www.windy.com/" target="_blank" rel="noreferrer">Windy</a>{" "}
-              (radar hujan live). Semua data diambil langsung dari sumber setiap kali halaman
+              (radar hujan live) ·{" "}
+              <a href="https://www.yr.no/" target="_blank" rel="noreferrer">Yr.no</a>{" "}
+              (pembanding, data MET Norway). Semua data diambil langsung dari sumber setiap kali halaman
               dibuka.
             </p>
           </footer>

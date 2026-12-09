@@ -111,45 +111,6 @@ main {
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn:disabled:hover { background: var(--paper-2); }
 
-.search-wrap { position: relative; flex: 1 1 200px; max-width: 260px; }
-.search-wrap input {
-  width: 100%;
-  font: inherit;
-  color: var(--ink);
-  background: var(--paper-2);
-  border: 1.5px solid var(--ink);
-  border-radius: 6px;
-  padding: 9px 12px;
-  min-height: 44px;
-  outline: none;
-}
-.search-wrap input::placeholder { color: var(--muted); }
-.search-wrap input:focus { border-color: var(--ink); box-shadow: 0 0 0 3px var(--mustard); }
-.search-results {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 4px);
-  background: var(--paper-2);
-  border: 1.5px solid var(--ink);
-  border-radius: 6px;
-  z-index: 20;
-  overflow: hidden;
-  box-shadow: 0 10px 24px rgba(27, 22, 17, 0.18);
-}
-.search-results button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: 0;
-  padding: 11px 12px;
-  cursor: pointer;
-  color: var(--ink);
-  font: inherit;
-}
-.search-results button:hover { background: var(--mustard); }
-
 .loc-line { font-size: 0.86rem; color: var(--muted); margin: 10px 0 0; }
 .loc-line strong { color: var(--ink); }
 
