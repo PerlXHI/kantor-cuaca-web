@@ -13,6 +13,13 @@
 // satu tanggal = total daily tanggal itu). Cloudflare memblokir
 // User-Agent generik (403/1010) — UA deskriptif wajib.
 //
+// Satuan (dokumentasi Infoplaza untuk domain forecast /v1/weather/
+// forecast, ui.infoplaza.com/documentation/timeseries-table, dicek
+// 2026-12-14): satuan tetap °C, m/s (angin), mm/jam, hPa, m (jarak
+// pandang); kelembapan, tutupan awan, dan peluang hujan fraksi 0-1
+// yang ditampilkan sebagai %. Angin dikonversi m/s -> km/jam (x3,6)
+// supaya awam dan konsisten dengan tabel BMKG; jarak pandang m -> km.
+//
 // Cache: fetch Next revalidate 3600 detik. URL memakai koordinat kanonis
 // per adm4 (bukan lat/lon dari query) supaya hanya ada 2 entri cache dan
 // kredit maks ~2x24x31 = 1.488/bulan, di bawah kuota free. Di Next
@@ -33,12 +40,18 @@ function numOrNull(v) {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-// Fraksi 0-1 -> persen bulat. Nilai di luar rentang dijepit, bukan
-// ditebak sebagai persen yang sudah jadi.
-function probPct(v) {
+// Fraksi 0-1 -> persen bulat (peluang hujan, kelembapan, tutupan
+// awan). Nilai di luar rentang dijepit, bukan ditebak sebagai persen
+// yang sudah jadi. Field hilang tetap null, tidak dibaca 0.
+function fractionPct(v) {
   const n = numOrNull(v);
   if (n == null) return null;
   return Math.round(Math.min(Math.max(n, 0), 1) * 100);
+}
+
+function round1(v) {
+  const n = numOrNull(v);
+  return n == null ? null : Math.round(n * 10) / 10;
 }
 
 const formatters = new Map();
@@ -109,7 +122,7 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
       epoch: numOrNull(h?.time),
       timeLocal: epochToLocal(h?.time, timeZone),
       temp: numOrNull(h?.temperature),
-      probPct: probPct(h?.precipProbability),
+      probPct: fractionPct(h?.precipProbability),
       mmPerHour: numOrNull(h?.precipIntensity),
     }))
     .filter((h) => h.timeLocal);
@@ -123,7 +136,7 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
         tempMin: numOrNull(d?.temperatureLow),
         // Total hujan sehari (mm/hari), BUKAN mm/jam.
         totalMm: numOrNull(d?.precipIntensity),
-        probPct: probPct(d?.precipProbability),
+        probPct: fractionPct(d?.precipProbability),
       };
     })
     .filter((d) => d.date);
@@ -136,11 +149,18 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
         name: typeof p?.name === "string" ? p.name : null,
         // Total hujan per periode (mm), BUKAN mm/jam.
         totalMm: numOrNull(p?.precipIntensity),
-        probPct: probPct(p?.precipProbability),
+        probPct: fractionPct(p?.precipProbability),
         temp: numOrNull(p?.temperature),
       };
     })
-    .filter((p) => p.date && p.name);
+    .filter((p) => p.date && p.name)
+    // Urut kronologis per tanggal: dini hari (night, 00:00) sebelum
+    // pagi/siang/malam tanggal yang sama. Nama tak dikenal di akhir.
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      const order = { night: 0, morning: 1, afternoon: 2, evening: 3 };
+      return (order[a.name] ?? 4) - (order[b.name] ?? 4);
+    });
 
   // Nowcast sejam ke depan dari minutely (slot 5 menit). Entri yang
   // sudah lewat (mis. respons cache) dibuang; bila semua lewat,
@@ -150,7 +170,7 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
       epoch: numOrNull(m?.time),
       timeLocal: epochToLocal(m?.time, timeZone),
       mmPerHour: numOrNull(m?.precipIntensity),
-      probPct: probPct(m?.precipProbability),
+      probPct: fractionPct(m?.precipProbability),
     }))
     .filter((m) => m.timeLocal && m.epoch != null)
     .sort((a, b) => a.epoch - b.epoch);
@@ -219,6 +239,27 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
     (h) => h.epoch == null || h.epoch * 1000 >= nowMs - 60 * 60 * 1000,
   );
 
+  // Kondisi sekarang untuk seksi detail. Hanya field yang benar-benar
+  // ada di currently; yang hilang tetap null (UI menampilkan "—").
+  // windSpeed m/s -> km/jam, visibility m -> km (lihat catatan satuan
+  // di kepala file).
+  const cur =
+    data.currently && typeof data.currently === "object"
+      ? data.currently
+      : {};
+  const windMs = numOrNull(cur.windSpeed);
+  const visibilityM = numOrNull(cur.visibility);
+  const currently = {
+    temp: numOrNull(cur.temperature),
+    feelsLike: numOrNull(cur.apparentTemperature),
+    humidityPct: fractionPct(cur.humidity),
+    windKmh: windMs == null ? null : round1(windMs * 3.6),
+    windBearing: numOrNull(cur.windBearing),
+    cloudCoverPct: fractionPct(cur.cloudCover),
+    pressureHpa: numOrNull(cur.pressure),
+    visibilityKm: visibilityM == null ? null : round1(visibilityM / 1000),
+  };
+
   return {
     source: "Infoplaza",
     locationName:
@@ -231,7 +272,15 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
     // Waktu data menurut Infoplaza (currently.time), untuk kejujuran
     // umur cache di panel — bukan waktu request kita.
     dataTimeLocal: epochToLocal(data.currently?.time, timeZone),
-    currentlyTemp: numOrNull(data.currently?.temperature),
+    currentlyTemp: currently.temp,
+    currently,
+    // Slot nowcast yang sama dengan ringkasan nowcast (sudah dibuang
+    // yang lewat, maks 12 slot 5 menit) untuk tabel detail.
+    minutely: upcoming.map((m) => ({
+      timeLocal: m.timeLocal,
+      mmPerHour: m.mmPerHour,
+      probPct: m.probPct,
+    })),
     nowcast,
     tonight,
     heaviest48h: heaviestOf(futureHourly),
@@ -245,11 +294,44 @@ export function normalizeInfoplaza(json, nowMs = Date.now()) {
   };
 }
 
-// Bentuk yang boleh ke client: ringkasan panel saja, tanpa array mentah.
+// Bentuk yang boleh ke client: ringkasan panel + array detail yang
+// sudah ternormalisasi (seksi detail di bawah BMKG). Field dipilih
+// eksplisit per baris — tanpa field mentah upstream, tanpa key, dan
+// angka null tetap null. Data dari panggilan + cache yang sama,
+// nol panggilan/kredit tambahan.
 export function publicInfoplaza(infoplaza) {
   if (!infoplaza) return null;
-  const { hourly, daily, daypartly, ...summary } = infoplaza;
-  return summary;
+  const { hourly, daily, daypartly, minutely, currently, ...summary } =
+    infoplaza;
+  return {
+    ...summary,
+    currently: currently || null,
+    minutely: (minutely || []).map((m) => ({
+      timeLocal: m.timeLocal,
+      mmPerHour: m.mmPerHour,
+      probPct: m.probPct,
+    })),
+    hourly: (hourly || []).map((h) => ({
+      timeLocal: h.timeLocal,
+      temp: h.temp,
+      mmPerHour: h.mmPerHour,
+      probPct: h.probPct,
+    })),
+    daily: (daily || []).map((d) => ({
+      date: d.date,
+      tempMax: d.tempMax,
+      tempMin: d.tempMin,
+      totalMm: d.totalMm,
+      probPct: d.probPct,
+    })),
+    daypartly: (daypartly || []).map((p) => ({
+      date: p.date,
+      name: p.name,
+      temp: p.temp,
+      totalMm: p.totalMm,
+      probPct: p.probPct,
+    })),
+  };
 }
 
 function sanitizeError(error, apiKey) {

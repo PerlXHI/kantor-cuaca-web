@@ -14,9 +14,8 @@ import test from "node:test";
 register("./stub-loader.mjs", import.meta.url);
 
 const { GET } = await import("../app/api/forecast/route.js");
-const { fetchInfoplaza, normalizeInfoplaza } = await import(
-  "../app/api/forecast/infoplaza.mjs"
-);
+const { fetchInfoplaza, normalizeInfoplaza, publicInfoplaza } =
+  await import("../app/api/forecast/infoplaza.mjs");
 
 const FIXTURE_NOW = Date.parse("2026-12-14T19:48:00+07:00");
 const DUMMY_KEY = "test-dummy-key-bukan-asli";
@@ -449,4 +448,164 @@ test("B2 regresi: precip hilang tidak dibaca 0/kering (fixture parsial)", () => 
   );
   assert.ok(pageSource.includes("infoplaza.tomorrow.probPct == null"));
   assert.ok(pageSource.includes("Belum bisa dipastikan besok"));
+});
+
+test("detail Magelang: array ternormalisasi lengkap dari panggilan yang sama", async () => {
+  const mock = installMock();
+  const res = await runGet(mock, MAGELANG);
+  assert.equal(res.status, 200);
+  // Nol panggilan/kredit tambahan untuk seksi detail.
+  assert.equal(mock.infoplazaCalls().length, 1);
+  const ip = res.body.infoplaza;
+  // Kondisi sekarang: fraksi -> %, angin m/s -> km/jam, jarak pandang
+  // m -> km, tekanan hPa apa adanya.
+  assert.deepEqual(ip.currently, {
+    temp: 31,
+    feelsLike: 31,
+    humidityPct: 75, // 0,75 -> 75%
+    windKmh: 7.2, // 2 m/s x 3,6
+    windBearing: 320,
+    cloudCoverPct: 6, // 0,06 -> 6%
+    pressureHpa: 1008.8,
+    visibilityKm: 7, // 7001 m -> 7,0 km
+  });
+  // Nowcast: 12 slot 5 menit, jam WIB, mm/jam + peluang %.
+  assert.equal(ip.minutely.length, 12);
+  assert.deepEqual(ip.minutely[0], {
+    timeLocal: "2026-12-14T19:50",
+    mmPerHour: 0,
+    probPct: 0,
+  });
+  assert.equal(ip.minutely[11].timeLocal, "2026-12-14T20:45");
+  // Per jam 48 jam mulai besok 00:00 WIB (celah sisa malam ini tidak
+  // diisi karangan), mm/jam bukan total.
+  assert.equal(ip.hourly.length, 48);
+  assert.deepEqual(ip.hourly[0], {
+    timeLocal: "2026-12-15T00:00",
+    temp: 28,
+    mmPerHour: 0.3,
+    probPct: 50,
+  });
+  assert.equal(ip.hourly[47].timeLocal, "2026-12-16T23:00");
+  // Per periode: 8 baris, total mm/periode (bukan mm/jam), urut
+  // pagi/siang/malam lalu dini hari tanggal berikutnya.
+  assert.equal(ip.daypartly.length, 8);
+  assert.deepEqual(
+    ip.daypartly.map((p) => `${p.date} ${p.name}`),
+    [
+      "2026-12-14 morning",
+      "2026-12-14 afternoon",
+      "2026-12-14 evening",
+      "2026-12-15 night",
+      "2026-12-15 morning",
+      "2026-12-15 afternoon",
+      "2026-12-15 evening",
+      "2026-12-16 night",
+    ],
+  );
+  assert.equal(ip.daypartly[5].totalMm, 18); // siang besok, total periode
+  assert.equal(ip.daypartly[5].probPct, 100);
+  assert.equal(ip.daypartly[5].temp, 32);
+  // Harian 5 hari: maks/min + total mm/hari + peluang %.
+  assert.equal(ip.daily.length, 5);
+  assert.deepEqual(ip.daily[1], {
+    date: "2026-12-15",
+    tempMax: 32,
+    tempMin: 25,
+    totalMm: 24.8,
+    probPct: 100,
+  });
+  assert.ok(!JSON.stringify(res.body).includes(DUMMY_KEY));
+});
+
+test("detail Ngaglik: titik data Depok, nowcast per menit hujan", async () => {
+  const mock = installMock();
+  const res = await runGet(mock, NGAGLIK);
+  assert.equal(res.status, 200);
+  assert.equal(mock.infoplazaCalls().length, 1);
+  const ip = res.body.infoplaza;
+  assert.equal(ip.locationName, "Depok");
+  assert.equal(ip.minutely.length, 12);
+  assert.deepEqual(ip.minutely[0], {
+    timeLocal: "2026-12-14T19:50",
+    mmPerHour: 0.68,
+    probPct: 100,
+  });
+  assert.equal(ip.hourly.length, 48);
+  assert.equal(ip.daypartly.length, 8);
+  assert.equal(ip.daily.length, 5);
+});
+
+test("detail: field hilang tetap null di semua array (bukan 0/kering)", () => {
+  const clone = JSON.parse(JSON.stringify(MAGELANG_FIXTURE));
+  delete clone.data.currently.humidity;
+  delete clone.data.currently.windSpeed;
+  delete clone.data.currently.windBearing;
+  delete clone.data.currently.cloudCover;
+  delete clone.data.currently.visibility;
+  delete clone.data.minutely[0].precipIntensity;
+  delete clone.data.minutely[0].precipProbability;
+  delete clone.data.hourly[0].temperature;
+  delete clone.data.hourly[0].precipIntensity;
+  delete clone.data.hourly[0].precipProbability;
+  delete clone.data.daypartly[0].precipIntensity;
+  delete clone.data.daily[0].temperatureHigh;
+  delete clone.data.daily[0].precipProbability;
+  const ip = publicInfoplaza(normalizeInfoplaza(clone, FIXTURE_NOW));
+  assert.equal(ip.currently.humidityPct, null);
+  assert.equal(ip.currently.windKmh, null);
+  assert.equal(ip.currently.windBearing, null);
+  assert.equal(ip.currently.cloudCoverPct, null);
+  assert.equal(ip.currently.visibilityKm, null);
+  assert.equal(ip.currently.temp, 31); // field nyata tetap ada
+  assert.equal(ip.minutely[0].mmPerHour, null);
+  assert.equal(ip.minutely[0].probPct, null);
+  assert.equal(ip.hourly[0].temp, null);
+  assert.equal(ip.hourly[0].mmPerHour, null);
+  assert.equal(ip.hourly[0].probPct, null);
+  assert.equal(ip.daypartly[0].totalMm, null);
+  assert.equal(ip.daily[0].tempMax, null);
+  assert.equal(ip.daily[0].probPct, null);
+  // Tanpa field mentah upstream di bentuk publik.
+  for (const row of [...ip.hourly, ...ip.minutely]) {
+    assert.ok(!("epoch" in row));
+    assert.ok(!("precipIntensity" in row));
+  }
+});
+
+test("detail absen: preset lain nol panggilan, tanpa key tidak ada seksi", async () => {
+  const mockA = installMock();
+  const resA = await runGet(mockA, YOGYAKARTA);
+  assert.equal(mockA.infoplazaCalls().length, 0);
+  assert.ok(!("infoplaza" in resA.body));
+
+  const mockB = installMock();
+  const resB = await runGet(mockB, NGAGLIK, { withKey: false });
+  assert.equal(resB.status, 200);
+  assert.equal(mockB.infoplazaCalls().length, 0);
+  assert.ok(!("infoplaza" in resB.body));
+});
+
+test("UI: seksi detail tepat di bawah BMKG resmi, sebelum Yr.no", () => {
+  const pageSource = readFileSync(
+    new URL("../app/page.js", import.meta.url),
+    "utf8",
+  );
+  const bmkgIdx = pageSource.indexOf('aria-label="BMKG resmi"');
+  const detailIdx = pageSource.indexOf('aria-label="Detail Infoplaza"');
+  const yrnoIdx = pageSource.indexOf('aria-label="Yr.no Norwegia"');
+  assert.ok(bmkgIdx > -1 && detailIdx > bmkgIdx && yrnoIdx > detailIdx);
+  for (const label of [
+    "Kondisi sekarang",
+    "Sejam ke depan (per 5 menit)",
+    "Per jam — 48 jam",
+    "Per periode (pagi, siang, malam, dini hari)",
+    "Harian — 5 hari",
+    "Total hujan (mm/periode)",
+    "Total hujan (mm/hari)",
+    "Hujan (mm/jam)",
+    "table-scroll-tall",
+  ]) {
+    assert.ok(pageSource.includes(label), `label UI hilang: ${label}`);
+  }
 });

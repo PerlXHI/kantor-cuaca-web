@@ -516,6 +516,28 @@ tbody tr:hover { background: #efe6cd; }
 }
 .stat-sub { color: var(--muted); font-size: 0.9rem; margin: 0; }
 
+/* Seksi detail Infoplaza di bawah BMKG resmi. */
+.infoplaza-detail-title {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 1.15rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin: 28px 0 4px;
+}
+.infoplaza-current { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 640px) {
+  .infoplaza-current { grid-template-columns: repeat(2, 1fr); }
+}
+/* Tabel panjang (per jam 48 jam): scroll di dalam wadah, halaman
+   tidak ikut melebar/memajang di mobile. */
+.table-scroll-tall { max-height: 440px; overflow: auto; }
+.table-scroll-tall thead th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+}
+
 /* ---------- Cara baca ---------- */
 
 .guide { list-style: none; padding: 0; margin: 0; max-width: 72ch; }

@@ -386,6 +386,36 @@ function nowcastHeadline(ip, short = false) {
     : `Belum bisa dipastikan${suffix}`;
 }
 
+// Label periode daypartly Infoplaza dalam bahasa awam.
+const DAYPART_LABEL = {
+  morning: "Pagi",
+  afternoon: "Siang",
+  evening: "Malam",
+  night: "Dini hari",
+};
+
+// Arah mata angin dari derajat kompas (0 = utara, searah jarum jam).
+function compassLabel(bearing) {
+  if (bearing == null) return null;
+  const dirs = [
+    "utara",
+    "timur laut",
+    "timur",
+    "tenggara",
+    "selatan",
+    "barat daya",
+    "barat",
+    "barat laut",
+  ];
+  const normalized = ((bearing % 360) + 360) % 360;
+  return dirs[Math.round(normalized / 45) % 8];
+}
+
+// Angka detail Infoplaza: null (field hilang) tampil "—", bukan 0.
+function fmtDetail(v, digits = 1) {
+  return v == null ? "—" : v.toFixed(digits);
+}
+
 export default function Home() {
   const [loc, setLoc] = useState(PRESETS[0]);
   const [data, setData] = useState(null);
@@ -578,6 +608,17 @@ export default function Home() {
   const infoplazaDataTime = infoplaza?.dataTimeLocal
     ? hourLabel(infoplaza.dataTimeLocal)
     : null;
+  // Seksi detail Infoplaza (di bawah BMKG resmi) hanya bila data
+  // detailnya benar-benar ada; tanpa key / Infoplaza gagal, field
+  // infoplaza absen dan seksi tidak tampil.
+  const hasInfoplazaDetail = !!(
+    infoplaza &&
+    (infoplaza.currently ||
+      infoplaza.minutely?.length ||
+      infoplaza.hourly?.length ||
+      infoplaza.daypartly?.length ||
+      infoplaza.daily?.length)
+  );
   const fallbackHourlyStart = isFallback && hours.length ? hours[0].time : null;
   // Di mode fallback banner sudah menjelaskan Open-Meteo gagal, tetapi
   // kegagalan sumber lain (BMKG/yr.no) tetap harus terlihat.
@@ -1122,6 +1163,250 @@ export default function Home() {
               </p>
             )}
           </section>
+
+          {hasInfoplazaDetail && (
+            <section className="block" aria-label="Detail Infoplaza">
+              <h2>
+                Detail Infoplaza <span className="badge">Pembanding</span>
+              </h2>
+              <p className="small muted" style={{ marginTop: 0 }}>
+                Rincian prakiraan dari Infoplaza — bukan yang menentukan
+                Vonis di atas. Titik datanya:{" "}
+                <strong>{infoplaza.locationName || loc.name}</strong>
+                {infoplazaShifted &&
+                  ` — bergeser dari ${loc.name}, anggap ini gambaran area sekitarnya`}
+                .
+                {infoplazaDataTime &&
+                  ` Data per ${infoplazaDataTime} WIB, diperbarui paling cepat sejam sekali.`}{" "}
+                Hujan per jam diukur dalam mm/jam; total per periode dan
+                per hari adalah jumlah seluruh periode/hari itu, bukan
+                per jam.
+              </p>
+
+              {infoplaza.currently && (
+                <>
+                  <h3 className="infoplaza-detail-title">
+                    Kondisi sekarang
+                  </h3>
+                  <div className="infoplaza-stats infoplaza-current">
+                    <div className="stat">
+                      <p className="stat-label">Suhu</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.temp != null
+                          ? `${fmtDetail(infoplaza.currently.temp, 0)}°C`
+                          : "—"}
+                      </p>
+                    </div>
+                    <div className="stat">
+                      <p className="stat-label">Terasa seperti</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.feelsLike != null
+                          ? `${fmtDetail(infoplaza.currently.feelsLike, 0)}°C`
+                          : "—"}
+                      </p>
+                    </div>
+                    <div className="stat">
+                      <p className="stat-label">Kelembapan</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.humidityPct ?? "—"}%
+                      </p>
+                    </div>
+                    <div className="stat">
+                      <p className="stat-label">Angin</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.windKmh != null
+                          ? `${fmtDetail(infoplaza.currently.windKmh)} km/jam`
+                          : "—"}
+                      </p>
+                      <p className="stat-sub">
+                        Arah{" "}
+                        {compassLabel(infoplaza.currently.windBearing) ||
+                          "—"}
+                      </p>
+                    </div>
+                    <div className="stat">
+                      <p className="stat-label">Tutupan awan</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.cloudCoverPct ?? "—"}%
+                      </p>
+                    </div>
+                    <div className="stat">
+                      <p className="stat-label">Tekanan udara</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.pressureHpa != null
+                          ? `${fmtDetail(infoplaza.currently.pressureHpa)} hPa`
+                          : "—"}
+                      </p>
+                    </div>
+                    <div className="stat">
+                      <p className="stat-label">Jarak pandang</p>
+                      <p className="stat-value">
+                        {infoplaza.currently.visibilityKm != null
+                          ? `${fmtDetail(infoplaza.currently.visibilityKm)} km`
+                          : "—"}
+                      </p>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <h3 className="infoplaza-detail-title">
+                Sejam ke depan (per 5 menit)
+              </h3>
+              {infoplaza.minutely?.length ? (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Jam (WIB)</th>
+                        <th className="num">Hujan (mm/jam)</th>
+                        <th className="num">Peluang hujan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {infoplaza.minutely.map((m) => (
+                        <tr key={m.timeLocal}>
+                          <td>{hourLabel(m.timeLocal)}</td>
+                          <td className="num">{fmtDetail(m.mmPerHour, 2)}</td>
+                          <td className="num">
+                            {m.probPct != null ? `${m.probPct}%` : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="muted">
+                  Data per 5 menit belum tersedia saat ini.
+                </p>
+              )}
+
+              <h3 className="infoplaza-detail-title">Per jam — 48 jam</h3>
+              {infoplaza.hourly?.length ? (
+                <>
+                  <p className="small muted" style={{ marginTop: 0 }}>
+                    Mulai {dayLabel(infoplaza.hourly[0].timeLocal.slice(0, 10))}{" "}
+                    {hourLabel(infoplaza.hourly[0].timeLocal)} WIB. Jam-jam
+                    sebelum itu tidak tercakup data per jam Infoplaza.
+                  </p>
+                  <div className="table-scroll table-scroll-tall">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Waktu (WIB)</th>
+                          <th className="num">Suhu</th>
+                          <th className="num">Hujan (mm/jam)</th>
+                          <th className="num">Peluang hujan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {infoplaza.hourly.map((h) => (
+                          <tr key={h.timeLocal}>
+                            <td>
+                              {dayLabel(h.timeLocal.slice(0, 10))}{" "}
+                              {hourLabel(h.timeLocal)}
+                            </td>
+                            <td className="num">
+                              {h.temp != null
+                                ? `${fmtDetail(h.temp)}°C`
+                                : "—"}
+                            </td>
+                            <td className="num">
+                              {fmtDetail(h.mmPerHour)}
+                            </td>
+                            <td className="num">
+                              {h.probPct != null ? `${h.probPct}%` : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <p className="muted">
+                  Data per jam belum tersedia saat ini.
+                </p>
+              )}
+
+              <h3 className="infoplaza-detail-title">
+                Per periode (pagi, siang, malam, dini hari)
+              </h3>
+              {infoplaza.daypartly?.length ? (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Tanggal</th>
+                        <th>Periode</th>
+                        <th className="num">Suhu</th>
+                        <th className="num">Total hujan (mm/periode)</th>
+                        <th className="num">Peluang hujan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {infoplaza.daypartly.map((p) => (
+                        <tr key={`${p.date}-${p.name}`}>
+                          <td>{dayLabel(p.date)}</td>
+                          <td>{DAYPART_LABEL[p.name] || p.name}</td>
+                          <td className="num">
+                            {p.temp != null
+                              ? `${fmtDetail(p.temp, 0)}°C`
+                              : "—"}
+                          </td>
+                          <td className="num">{fmtDetail(p.totalMm)}</td>
+                          <td className="num">
+                            {p.probPct != null ? `${p.probPct}%` : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="muted">
+                  Data per periode belum tersedia saat ini.
+                </p>
+              )}
+
+              <h3 className="infoplaza-detail-title">Harian — 5 hari</h3>
+              {infoplaza.daily?.length ? (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Tanggal</th>
+                        <th className="num">Suhu maks/min</th>
+                        <th className="num">Total hujan (mm/hari)</th>
+                        <th className="num">Peluang hujan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {infoplaza.daily.map((d) => (
+                        <tr key={d.date}>
+                          <td>{dayLabel(d.date)}</td>
+                          <td className="num">
+                            {d.tempMax != null || d.tempMin != null
+                              ? `${fmtDetail(d.tempMax, 0)}°C / ${fmtDetail(d.tempMin, 0)}°C`
+                              : "—"}
+                          </td>
+                          <td className="num">{fmtDetail(d.totalMm)}</td>
+                          <td className="num">
+                            {d.probPct != null ? `${d.probPct}%` : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="muted">
+                  Data harian belum tersedia saat ini.
+                </p>
+              )}
+            </section>
+          )}
 
           {data.yrno && (
             <section className="block" aria-label="Yr.no Norwegia">
