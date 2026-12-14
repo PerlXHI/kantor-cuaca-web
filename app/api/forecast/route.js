@@ -1,4 +1,9 @@
 import { NextResponse } from "next/server";
+import {
+  buildInfoplazaFallback,
+  fetchInfoplaza,
+  publicInfoplaza,
+} from "./infoplaza.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -100,6 +105,40 @@ async function fetchYrno(lat, lon, days) {
   }
 }
 
+// BMKG: ratakan struktur cuaca (array per hari -> array per 3 jam).
+// Dipakai jalur normal dan jalur fallback Infoplaza.
+function transformBmkg(bmkg) {
+  if (!bmkg) return null;
+  const lokasi = bmkg.lokasi || bmkg.data?.[0]?.lokasi || null;
+  const flat = [];
+  for (const day of bmkg.data || []) {
+    for (const block of day.cuaca || []) {
+      for (const item of block || []) {
+        if (item) flat.push(item);
+      }
+    }
+  }
+  return {
+    lokasi,
+    cuaca: flat.map((c) => ({
+      // Normalisasi ke format ISO ("T") agar perbandingan string
+      // dengan nowLocal di client bekerja (" " < "T" secara leksikal).
+      localDatetime: c.local_datetime
+        ? String(c.local_datetime).replace(" ", "T")
+        : null,
+      utcDatetime: c.utc_datetime || null,
+      temp: c.t ?? null,
+      humidity: c.hu ?? null,
+      windSpeed: c.ws ?? null,
+      windDir: c.wd ?? null,
+      rainMm: c.tp ?? null,
+      category: c.weather_desc || null,
+      categoryEn: c.weather_desc_en || null,
+      image: c.image || null,
+    })),
+  };
+}
+
 // GET /api/forecast?lat=-7.68&lon=110.83&adm4=33.11.04.1012&days=4
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
@@ -141,7 +180,7 @@ export async function GET(request) {
     ? `https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=${encodeURIComponent(adm4)}`
     : null;
 
-  const [best, models, bmkg, yrno] = await Promise.all([
+  const [best, models, bmkg, yrno, infoplazaResult] = await Promise.all([
     fetchJson(bestUrl).catch((e) => {
       errors.openmeteo = String(e.message || e);
       return null;
@@ -160,9 +199,34 @@ export async function GET(request) {
       errors.yrno = String(e.message || e);
       return null;
     }),
+    // 4) Infoplaza: pembanding/fallback HANYA Magelang + Ngaglik
+    //    (digate adm4 di modulnya). Key server-side dari env; tanpa
+    //    env fitur nonaktif diam-diam. Kegagalannya tidak pernah
+    //    menjatuhkan vonis utama — dicatat ringkas di log server
+    //    tanpa secret, panelnya saja yang tidak tampil.
+    fetchInfoplaza({ adm4, apiKey: process.env.INFOPLAZA_API_KEY }),
   ]);
 
+  if (infoplazaResult.error) {
+    console.error(`infoplaza: ${infoplazaResult.error}`);
+  }
+  const infoplaza = infoplazaResult.infoplaza;
+
   if (!best) {
+    // Fallback nyata: Open-Meteo best_match gagal total, tetapi
+    // Infoplaza hidup untuk Magelang/Ngaglik -> 200 berlabel
+    // eksplisit, bukan 502 dan bukan menyamar konsensus 5 model.
+    if (infoplaza) {
+      return NextResponse.json(
+        buildInfoplazaFallback({
+          infoplaza,
+          fetchedAt,
+          bmkg: transformBmkg(bmkg),
+          yrno,
+          errors,
+        }),
+      );
+    }
     return NextResponse.json(
       { error: "Gagal mengambil data Open-Meteo.", errors, fetchedAt },
       { status: 502 },
@@ -211,38 +275,7 @@ export async function GET(request) {
     probMax: best.daily.precipitation_probability_max?.[i] ?? null,
   }));
 
-  // BMKG: ratakan struktur cuaca (array per hari -> array per 3 jam).
-  let bmkgOut = null;
-  if (bmkg) {
-    const lokasi = bmkg.lokasi || bmkg.data?.[0]?.lokasi || null;
-    const flat = [];
-    for (const day of bmkg.data || []) {
-      for (const block of day.cuaca || []) {
-        for (const item of block || []) {
-          if (item) flat.push(item);
-        }
-      }
-    }
-    bmkgOut = {
-      lokasi,
-      cuaca: flat.map((c) => ({
-        // Normalisasi ke format ISO ("T") agar perbandingan string
-        // dengan nowLocal di client bekerja (" " < "T" secara leksikal).
-        localDatetime: c.local_datetime
-          ? String(c.local_datetime).replace(" ", "T")
-          : null,
-        utcDatetime: c.utc_datetime || null,
-        temp: c.t ?? null,
-        humidity: c.hu ?? null,
-        windSpeed: c.ws ?? null,
-        windDir: c.wd ?? null,
-        rainMm: c.tp ?? null,
-        category: c.weather_desc || null,
-        categoryEn: c.weather_desc_en || null,
-        image: c.image || null,
-      })),
-    };
-  }
+  const bmkgOut = transformBmkg(bmkg);
 
   return NextResponse.json({
     fetchedAt,
@@ -259,6 +292,10 @@ export async function GET(request) {
     daily,
     bmkg: bmkgOut,
     yrno: yrno || null,
+    // Aditif: field infoplaza hanya ada bila datanya ada (Magelang/
+    // Ngaglik + key terpasang + fetch berhasil). Preset lain dan
+    // keadaan tanpa key: bentuk respons persis seperti sebelumnya.
+    ...(infoplaza ? { infoplaza: publicInfoplaza(infoplaza) } : {}),
     errors: Object.keys(errors).length ? errors : null,
   });
 }

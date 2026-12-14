@@ -317,7 +317,7 @@ section.block > h2 {
 
 .days {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 12px;
 }
 @media (max-width: 640px) {
@@ -484,6 +484,37 @@ tbody tr:hover { background: #efe6cd; }
   margin-left: 10px;
   vertical-align: middle;
 }
+
+/* ---------- Infoplaza: panel pembanding + catatan fallback ---------- */
+
+.fallback-note { margin-top: 16px; border-left: 8px solid var(--mustard); }
+
+.infoplaza-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px 24px;
+}
+@media (max-width: 640px) {
+  .infoplaza-stats { grid-template-columns: 1fr; }
+}
+.infoplaza-stats .stat { border-top: 1.5px solid var(--hairline); padding-top: 12px; }
+.stat-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+.stat-value {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 1.3rem;
+  line-height: 1.15;
+  text-transform: uppercase;
+  margin: 0 0 4px;
+}
+.stat-sub { color: var(--muted); font-size: 0.9rem; margin: 0; }
 
 /* ---------- Cara baca ---------- */
 

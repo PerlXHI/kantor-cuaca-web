@@ -368,6 +368,24 @@ function WarnIcon() {
   );
 }
 
+// Judul nowcast Infoplaza sejam ke depan, bahasa awam. Nilai precip
+// yang hilang (null) dinyatakan belum bisa dipastikan, bukan kering:
+// "Tidak hujan" hanya bila intensitas nyata < 0,1 mm/jam.
+function nowcastHeadline(ip, short = false) {
+  const n = ip?.nowcast;
+  const suffix = short ? "" : " sejam ke depan";
+  if (!n?.available)
+    return short ? "Belum tersedia" : "Data sejam ke depan belum tersedia";
+  if (n.maxMmPerHour != null && n.maxMmPerHour >= 0.1)
+    return `Hujan ${rainIntensity(n.maxMmPerHour).toLowerCase()}${suffix}`;
+  if (n.maxProbPct != null && n.maxProbPct >= 50)
+    return `Mungkin gerimis tipis${suffix}`;
+  if (n.maxMmPerHour != null) return `Tidak hujan${suffix}`;
+  return short
+    ? "Belum bisa dipastikan"
+    : `Belum bisa dipastikan${suffix}`;
+}
+
 export default function Home() {
   const [loc, setLoc] = useState(PRESETS[0]);
   const [data, setData] = useState(null);
@@ -427,9 +445,20 @@ export default function Home() {
   })();
 
   const hours = data?.hours || [];
+  // Infoplaza: panel pembanding (Magelang/Ngaglik saja) atau, bila
+  // Open-Meteo gagal total, sumber fallback berlabel eksplisit.
+  // buildVerdict jalur normal tidak berubah dan tidak dipakai untuk
+  // data fallback (tidak ada kesepakatan 5 model di sana).
+  const infoplaza = data?.infoplaza || null;
+  const isFallback = !!data?.fallback;
+  const hourMm = (h) => (isFallback ? h.precipMmPerHour : h.medianMm);
   const next24 = hours.filter((h) => h.time >= nowLocal).slice(0, 24);
-  const verdictToday = data ? buildVerdict(hours.filter((h) => h.time >= nowLocal), todayStr) : null;
-  const verdictTomorrow = data ? buildVerdict(hours, tomorrowDate) : null;
+  const verdictToday =
+    data && !isFallback
+      ? buildVerdict(hours.filter((h) => h.time >= nowLocal), todayStr)
+      : null;
+  const verdictTomorrow =
+    data && !isFallback ? buildVerdict(hours, tomorrowDate) : null;
 
   const windySrc =
     `https://embed.windy.com/embed2.html?lat=${loc.lat}&lon=${loc.lon}` +
@@ -442,42 +471,55 @@ export default function Home() {
     const d = h.time.slice(0, 10);
     dailyTotals[d] = (dailyTotals[d] || 0) + (h.medianMm || 0);
   }
-  const maxMm24 = Math.max(0, ...next24.map((h) => h.medianMm || 0));
+  const maxMm24 = Math.max(0, ...next24.map((h) => hourMm(h) || 0));
 
   // Hero: ikuti vonis hari ini — kalau hujan diprakirakan, ilustrasi + latar
   // ikut hujan (bukan kondisi jam ini saja, supaya tidak kontradiksi).
   const nowHour = next24[0];
-  const heroCond = verdictToday?.range
-    ? (verdictToday.heaviest?.medianMm ?? 0) >= 7
+  const heroCond = isFallback
+    ? (infoplaza?.nowcast?.maxMmPerHour ?? 0) >= 7
       ? "lebat"
-      : "hujan"
-    : !nowHour
-      ? "berawan"
-      : conditionOfCode(nowHour.weatherCode);
-  const tempNow =
-    nowHour?.temp != null
+      : (infoplaza?.nowcast?.maxMmPerHour ?? 0) >= 0.1
+        ? "hujan"
+        : "berawan"
+    : verdictToday?.range
+      ? (verdictToday.heaviest?.medianMm ?? 0) >= 7
+        ? "lebat"
+        : "hujan"
+      : !nowHour
+        ? "berawan"
+        : conditionOfCode(nowHour.weatherCode);
+  const tempNow = isFallback
+    ? infoplaza?.currentlyTemp != null
+      ? Math.round(infoplaza.currentlyTemp)
+      : null
+    : nowHour?.temp != null
       ? Math.round(nowHour.temp)
       : data?.daily?.[0]?.tempMax != null
         ? Math.round(data.daily[0].tempMax)
         : null;
-  const heroLine = !verdictToday
-    ? ""
-    : verdictToday.label === "Vonis tidak tersedia"
-      ? "Prakiraan belum lengkap"
-      : !verdictToday.range
-        ? verdictToday.label === "Kering"
-          ? "Tidak hujan hari ini"
-          : "Mungkin hujan"
-        : `Hujan ${verdictToday.range} WIB`;
-  const umbrella = !verdictToday
-    ? "Belum ada data."
-    : verdictToday.label === "Vonis tidak tersedia"
-      ? "Belum bisa dipastikan — data model gagal dimuat."
-      : !verdictToday.range
-        ? verdictToday.label === "Kering"
-          ? "Tidak — hari ini kering."
-          : `Mungkin — peluang hujan tertinggi ${verdictToday.probMax}%.`
-        : `Ya — hujan jam ${verdictToday.range} WIB, paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
+  const heroLine = isFallback
+    ? "Prakiraan cadangan Infoplaza"
+    : !verdictToday
+      ? ""
+      : verdictToday.label === "Vonis tidak tersedia"
+        ? "Prakiraan belum lengkap"
+        : !verdictToday.range
+          ? verdictToday.label === "Kering"
+            ? "Tidak hujan hari ini"
+            : "Mungkin hujan"
+          : `Hujan ${verdictToday.range} WIB`;
+  const umbrella = isFallback
+    ? `${nowcastHeadline(infoplaza)} (Infoplaza).`
+    : !verdictToday
+      ? "Belum ada data."
+      : verdictToday.label === "Vonis tidak tersedia"
+        ? "Belum bisa dipastikan — data model gagal dimuat."
+        : !verdictToday.range
+          ? verdictToday.label === "Kering"
+            ? "Tidak — hari ini kering."
+            : `Mungkin — peluang hujan tertinggi ${verdictToday.probMax}%.`
+          : `Ya — hujan jam ${verdictToday.range} WIB, paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
 
   // Banner hujan lebat: hanya bila diprakirakan hujan lebat hari ini.
   const modelHeavy = (verdictToday?.heaviest?.medianMm ?? 0) >= 7;
@@ -528,6 +570,21 @@ export default function Home() {
       })
     : "";
 
+  // Titik data Infoplaza bisa bergeser dari preset (mis. Ngaglik
+  // terbaca sebagai Depok) — ditampilkan apa adanya supaya jujur.
+  const infoplazaShifted =
+    !!infoplaza?.locationName &&
+    infoplaza.locationName.toLowerCase() !== loc.name.toLowerCase();
+  const infoplazaDataTime = infoplaza?.dataTimeLocal
+    ? hourLabel(infoplaza.dataTimeLocal)
+    : null;
+  const fallbackHourlyStart = isFallback && hours.length ? hours[0].time : null;
+  // Di mode fallback banner sudah menjelaskan Open-Meteo gagal, tetapi
+  // kegagalan sumber lain (BMKG/yr.no) tetap harus terlihat.
+  const visibleErrors = Object.entries(data?.errors || {}).filter(
+    ([k]) => !(isFallback && (k === "openmeteo" || k === "models")),
+  );
+
   return (
     <main>
       <header className="topbar">
@@ -556,10 +613,10 @@ export default function Home() {
         {loc.lon.toFixed(4)}
       </p>
       {error && <div className="err">Gagal memuat data: {error}</div>}
-      {data?.errors && (
+      {visibleErrors.length > 0 && (
         <p className="small" style={{ color: "var(--alert-red)", margin: "10px 0 0" }}>
           Sebagian sumber gagal dibaca:{" "}
-          {Object.entries(data.errors).map(([k, v]) => `${k}: ${v}`).join("; ")}
+          {visibleErrors.map(([k, v]) => `${k}: ${v}`).join("; ")}
         </p>
       )}
 
@@ -598,6 +655,136 @@ export default function Home() {
             </div>
           </section>
 
+          {isFallback && infoplaza && (
+            <>
+              <div className="note fallback-note" role="status">
+                <strong>Sumber utama sedang tidak bisa dibaca.</strong>{" "}
+                Prakiraan di bawah ini cadangan dari <strong>Infoplaza</strong>{" "}
+                — satu sumber saja, bukan kesepakatan 5 model seperti
+                biasanya. Titik datanya: {infoplaza.locationName || loc.name}
+                {infoplazaShifted &&
+                  ` (bergeser dari ${loc.name}, anggap gambaran area sekitarnya)`}
+                .
+              </div>
+
+              <section className="block" aria-label="Vonis cadangan Infoplaza">
+                <h2>
+                  Vonis cadangan <span className="badge">Infoplaza</span>
+                </h2>
+                <div className="verdict-row">
+                  <div className="verdict-day">
+                    Hari ini
+                    <span>{todayStr ? dayLabel(todayStr) : ""}</span>
+                  </div>
+                  <div className="verdict-body">
+                    <p className="verdict-big">{nowcastHeadline(infoplaza)}</p>
+                    {infoplaza.nowcast?.available ? (
+                      <p>
+                        Sejam ke depan ({hourLabel(infoplaza.nowcast.fromLocal)}
+                        –{hourLabel(infoplaza.nowcast.toLocal)} WIB): peluang
+                        hujan tertinggi{" "}
+                        <strong>
+                          {infoplaza.nowcast.maxProbPct != null
+                            ? `${infoplaza.nowcast.maxProbPct}%`
+                            : "belum tersedia"}
+                        </strong>
+                        , total hujan sekitar{" "}
+                        <strong>
+                          {infoplaza.nowcast.totalMmApprox != null
+                            ? `${infoplaza.nowcast.totalMmApprox.toFixed(1)} mm`
+                            : "belum tersedia"}
+                        </strong>
+                        .
+                      </p>
+                    ) : (
+                      <p>Prakiraan sejam ke depan belum tersedia.</p>
+                    )}
+                    {infoplaza.tonight &&
+                    (infoplaza.tonight.totalMm != null ||
+                      infoplaza.tonight.maxProbPct != null) ? (
+                      <p>
+                        Sore–malam ini: total hujan sekitar{" "}
+                        <strong>
+                          {infoplaza.tonight.totalMm != null
+                            ? `${infoplaza.tonight.totalMm.toFixed(1)} mm`
+                            : "belum tersedia"}
+                        </strong>
+                        , peluang tertinggi{" "}
+                        <strong>
+                          {infoplaza.tonight.maxProbPct != null
+                            ? `${infoplaza.tonight.maxProbPct}%`
+                            : "belum tersedia"}
+                        </strong>
+                        .
+                      </p>
+                    ) : (
+                      <p>Prakiraan sore–malam ini belum tersedia.</p>
+                    )}
+                    <p className="verdict-basis">
+                      {fallbackHourlyStart
+                        ? `Data per jam Infoplaza baru mulai ${dayLabel(fallbackHourlyStart.slice(0, 10))} ${hourLabel(fallbackHourlyStart)} WIB, jadi bacaan sisa hari ini hanya dari prakiraan sejam ke depan dan sore–malam di atas. Jam-jam lain hari ini sebelum sore (pagi sampai siang, di luar sejam ke depan) tidak tercakup data per jam dan tidak ikut dinilai.`
+                        : "Data per jam Infoplaza belum tersedia untuk sisa hari ini."}
+                    </p>
+                  </div>
+                </div>
+                <div className="verdict-row">
+                  <div className="verdict-day">
+                    Besok
+                    <span>{tomorrowDate ? dayLabel(tomorrowDate) : ""}</span>
+                  </div>
+                  <div className="verdict-body">
+                    {infoplaza.tomorrow ? (
+                      <>
+                        <p className="verdict-big">
+                          {infoplaza.tomorrow.probPct == null
+                            ? "Belum bisa dipastikan besok"
+                            : infoplaza.tomorrow.probPct >= 70
+                              ? "Hujan besok"
+                              : infoplaza.tomorrow.probPct >= 40
+                                ? "Mungkin hujan besok"
+                                : "Cenderung kering besok"}
+                        </p>
+                        <p>
+                          Total hujan besok:{" "}
+                          <strong>
+                            {infoplaza.tomorrow.totalMm != null
+                              ? `${infoplaza.tomorrow.totalMm.toFixed(1)} mm`
+                              : "—"}
+                          </strong>{" "}
+                          · peluang hujan{" "}
+                          <strong>{infoplaza.tomorrow.probPct ?? "—"}%</strong>
+                          {infoplaza.tomorrow.tempMin != null &&
+                            infoplaza.tomorrow.tempMax != null &&
+                            ` · suhu ${infoplaza.tomorrow.tempMin.toFixed(0)}–${infoplaza.tomorrow.tempMax.toFixed(0)}°C`}
+                        </p>
+                        {infoplaza.heaviestTomorrow && (
+                          <p>
+                            Jam paling deras besok:{" "}
+                            <strong>
+                              {hourLabel(infoplaza.heaviestTomorrow.timeLocal)} WIB
+                            </strong>{" "}
+                            · {infoplaza.heaviestTomorrow.mmPerHour.toFixed(1)}{" "}
+                            mm/jam ({rainIntensity(infoplaza.heaviestTomorrow.mmPerHour)})
+                            · peluang {infoplaza.heaviestTomorrow.probPct ?? "—"}%
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="muted">Data besok belum tersedia.</p>
+                    )}
+                    <p className="verdict-basis">
+                      Satu sumber (Infoplaza)
+                      {infoplazaDataTime &&
+                        `, data per ${infoplazaDataTime} WIB`}
+                      . Jam hujan bisa molor 1–3 jam dari yang tertulis.
+                    </p>
+                  </div>
+                </div>
+              </section>
+            </>
+          )}
+
+          {!isFallback && (
           <section className="block" aria-label="Vonis">
             <h2>Vonis</h2>
             {[
@@ -654,11 +841,86 @@ export default function Home() {
             </p>
           </section>
 
+          )}
+
+          {!isFallback && infoplaza && (
+            <section className="block" aria-label="Infoplaza pembanding">
+              <h2>
+                Infoplaza <span className="badge">Pembanding</span>
+              </h2>
+              <p className="small muted" style={{ marginTop: 0 }}>
+                Prakiraan pembanding dari Infoplaza — bukan yang menentukan
+                Vonis di atas. Titik datanya:{" "}
+                <strong>{infoplaza.locationName || loc.name}</strong>
+                {infoplaza.latitude != null && infoplaza.longitude != null &&
+                  ` (${infoplaza.latitude.toFixed(3)}, ${infoplaza.longitude.toFixed(3)})`}
+                {infoplazaShifted &&
+                  ` — bergeser dari ${loc.name}, anggap ini gambaran area sekitarnya`}
+                .
+              </p>
+              <div className="infoplaza-stats">
+                <div className="stat">
+                  <p className="stat-label">Sejam ke depan</p>
+                  <p className="stat-value">{nowcastHeadline(infoplaza, true)}</p>
+                  <p className="stat-sub">
+                    {infoplaza.nowcast?.available
+                      ? `${hourLabel(infoplaza.nowcast.fromLocal)}–${hourLabel(infoplaza.nowcast.toLocal)} WIB · peluang tertinggi ${infoplaza.nowcast.maxProbPct != null ? `${infoplaza.nowcast.maxProbPct}%` : "belum tersedia"} · total sekitar ${infoplaza.nowcast.totalMmApprox != null ? `${infoplaza.nowcast.totalMmApprox.toFixed(1)} mm` : "belum tersedia"}`
+                      : "Belum tersedia saat ini."}
+                  </p>
+                </div>
+                <div className="stat">
+                  <p className="stat-label">Jam terderas 48 jam</p>
+                  <p className="stat-value">
+                    {infoplaza.heaviest48h
+                      ? `${dayLabel(infoplaza.heaviest48h.date)} ${hourLabel(infoplaza.heaviest48h.timeLocal)} WIB`
+                      : "Belum tersedia"}
+                  </p>
+                  <p className="stat-sub">
+                    {infoplaza.heaviest48h
+                      ? `${infoplaza.heaviest48h.mmPerHour.toFixed(1)} mm/jam (${rainIntensity(infoplaza.heaviest48h.mmPerHour)}) · peluang ${infoplaza.heaviest48h.probPct ?? "—"}%`
+                      : "Belum tersedia saat ini."}
+                  </p>
+                </div>
+                <div className="stat">
+                  <p className="stat-label">Total hujan besok</p>
+                  <p className="stat-value">
+                    {infoplaza.tomorrow?.totalMm != null
+                      ? `${infoplaza.tomorrow.totalMm.toFixed(1)} mm`
+                      : "Belum tersedia"}
+                  </p>
+                  <p className="stat-sub">
+                    {infoplaza.tomorrow
+                      ? `${dayLabel(infoplaza.tomorrow.date)} · peluang hujan ${infoplaza.tomorrow.probPct ?? "—"}%`
+                      : "Belum tersedia saat ini."}
+                  </p>
+                </div>
+              </div>
+              {infoplazaDataTime && (
+                <p className="note-inline">
+                  Data Infoplaza per {infoplazaDataTime} WIB, diperbarui
+                  paling cepat sejam sekali.
+                </p>
+              )}
+            </section>
+          )}
+
           <section className="block" aria-label="Prakiraan harian">
-            <h2>Prakiraan harian — 4 hari</h2>
+            <h2>
+              Prakiraan harian — {(data.daily || []).length} hari
+              {isFallback && <span className="badge">Infoplaza</span>}
+            </h2>
             <div className="days">
               {(data.daily || []).map((d) => {
-                const cond = dayCondition(d.date, hours);
+                const cond = isFallback
+                  ? (d.precipSum ?? 0) >= 10
+                    ? "hujan"
+                    : (d.precipSum ?? 0) >= 1
+                      ? "gerimis"
+                      : "berawan"
+                  : dayCondition(d.date, hours);
+                const totalMm = isFallback
+                  ? d.precipSum
+                  : dailyTotals[d.date] || 0;
                 return (
                   <div key={d.date} className="day-block" data-condition={cond}>
                     <span className="day-glyph">
@@ -666,14 +928,15 @@ export default function Home() {
                     </span>
                     <div className="dow">{dayLabel(d.date)}</div>
                     <div className="big">
-                      {(dailyTotals[d.date] || 0).toFixed(1)} <span>mm</span>
+                      {totalMm != null ? totalMm.toFixed(1) : "—"} <span>mm</span>
                     </div>
                     <div className="meta">
                       Suhu {d.tempMin != null ? d.tempMin.toFixed(0) : "—"}–
                       {d.tempMax != null ? d.tempMax.toFixed(0) : "—"}°C
                     </div>
                     <div className="meta">
-                      Peluang tertinggi {d.probMax != null ? `${d.probMax}%` : "—"}
+                      {isFallback ? "Peluang hujan" : "Peluang tertinggi"}{" "}
+                      {d.probMax != null ? `${d.probMax}%` : "—"}
                     </div>
                   </div>
                 );
@@ -719,18 +982,32 @@ export default function Home() {
           </section>
 
           <section className="block" aria-label="Per jam">
-            <h2>Per jam — 24 jam ke depan</h2>
+            <h2>
+              {isFallback
+                ? "Per jam — Infoplaza"
+                : "Per jam — 24 jam ke depan"}
+              {isFallback && <span className="badge">Cadangan</span>}
+            </h2>
+            {isFallback && fallbackHourlyStart && (
+              <p className="small muted" style={{ marginTop: 0 }}>
+                Data per jam Infoplaza mulai{" "}
+                {dayLabel(fallbackHourlyStart.slice(0, 10))}{" "}
+                {hourLabel(fallbackHourlyStart)} WIB. Jam-jam sebelum itu
+                tidak tercakup data per jam — lihat vonis cadangan di atas
+                untuk sejam ke depan dan sore–malam ini.
+              </p>
+            )}
             <div className="chart" aria-hidden="true">
               {next24.map((h) => (
                 <div
                   key={h.time}
-                  className={`bar-col${(h.medianMm ?? 0) >= 0.1 ? " rain" : ""}`}
+                  className={`bar-col${(hourMm(h) ?? 0) >= 0.1 ? " rain" : ""}`}
                 >
                   <div
                     className="bar"
-                    data-intensity={intensityOf(h.medianMm)}
-                    style={{ height: `${maxMm24 > 0 ? Math.max(2, ((h.medianMm || 0) / maxMm24) * 100) : 2}%` }}
-                    title={`${hourLabel(h.time)}: ${(h.medianMm ?? 0).toFixed(1)} mm, peluang ${h.prob ?? "—"}%`}
+                    data-intensity={intensityOf(hourMm(h))}
+                    style={{ height: `${maxMm24 > 0 ? Math.max(2, ((hourMm(h) || 0) / maxMm24) * 100) : 2}%` }}
+                    title={`${hourLabel(h.time)}: ${(hourMm(h) ?? 0).toFixed(1)} mm, peluang ${h.prob ?? "—"}%`}
                   />
                   <span className="prob">{h.prob ?? "—"}%</span>
                   <span className="hh">{hourLabel(h.time)}</span>
@@ -758,26 +1035,34 @@ export default function Home() {
                     <th className="num">Suhu</th>
                     <th className="num">Peluang hujan</th>
                     <th className="num">Jumlah hujan</th>
-                    <th className="num">Sumber sepakat</th>
-                    <th>Kondisi</th>
+                    {!isFallback && <th className="num">Sumber sepakat</th>}
+                    {!isFallback && <th>Kondisi</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {next24.map((h) => (
                     <tr key={h.time}>
-                      <td>{hourLabel(h.time)}</td>
+                      <td>
+                        {isFallback
+                          ? `${dayLabel(h.time.slice(0, 10))} ${hourLabel(h.time)}`
+                          : hourLabel(h.time)}
+                      </td>
                       <td className="num">{h.temp != null ? `${h.temp.toFixed(1)}°C` : "—"}</td>
                       <td className="num">{h.prob != null ? `${h.prob}%` : "—"}</td>
                       <td className="num">
-                        {h.medianMm != null ? `${h.medianMm.toFixed(1)} mm` : "—"}
+                        {hourMm(h) != null ? `${hourMm(h).toFixed(1)} mm` : "—"}
                       </td>
-                      <td className="num">{h.agreement} dari 5</td>
-                      <td>
-                        <span className="cell-glyph">
-                          <Glyph kind={conditionOfCode(h.weatherCode)} size={18} />
-                        </span>
-                        {wmoLabel(h.weatherCode)}
-                      </td>
+                      {!isFallback && (
+                        <td className="num">{h.agreement} dari 5</td>
+                      )}
+                      {!isFallback && (
+                        <td>
+                          <span className="cell-glyph">
+                            <Glyph kind={conditionOfCode(h.weatherCode)} size={18} />
+                          </span>
+                          {wmoLabel(h.weatherCode)}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -830,8 +1115,10 @@ export default function Home() {
               </>
             ) : (
               <p className="muted">
-                Data BMKG tidak tersedia untuk kota ini saat ini. Prakiraan Open-Meteo di atas
-                tetap tampil penuh.
+                Data BMKG tidak tersedia untuk kota ini saat ini.{" "}
+                {isFallback
+                  ? "Prakiraan cadangan Infoplaza di atas tetap tampil."
+                  : "Prakiraan Open-Meteo di atas tetap tampil penuh."}
               </p>
             )}
           </section>
@@ -842,7 +1129,8 @@ export default function Home() {
                 Yr.no (Norwegia) <span className="badge">Pembanding</span>
               </h2>
               <p className="small muted" style={{ marginTop: 0 }}>
-                Prakiraan pembanding dari Norwegia — bukan yang menentukan Vonis di atas.
+                Prakiraan pembanding dari Norwegia — bukan yang menentukan{" "}
+                {isFallback ? "Vonis cadangan" : "Vonis"} di atas.
               </p>
               <div className="table-scroll">
                 <table>
@@ -910,14 +1198,26 @@ export default function Home() {
           <footer>
             <p>
               Sumber data:{" "}
-              <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>{" "}
-              (prakiraan &amp; peluang hujan) ·{" "}
+              {!isFallback && (
+                <>
+                  <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>{" "}
+                  (prakiraan &amp; peluang hujan) ·{" "}
+                </>
+              )}
               <a href="https://www.bmkg.go.id/" target="_blank" rel="noreferrer">BMKG</a>{" "}
               (prakiraan resmi) ·{" "}
               <a href="https://www.windy.com/" target="_blank" rel="noreferrer">Windy</a>{" "}
               (radar hujan live) ·{" "}
               <a href="https://www.yr.no/" target="_blank" rel="noreferrer">Yr.no</a>{" "}
-              (pembanding, data MET Norway). Semua data diambil langsung dari sumber setiap kali halaman
+              (pembanding, data MET Norway)
+              {infoplaza && (
+                <>
+                  {" · "}
+                  Infoplaza ({isFallback ? "prakiraan cadangan" : "pembanding"}{" "}
+                  untuk Magelang dan Ngaglik)
+                </>
+              )}
+              . Semua data diambil langsung dari sumber setiap kali halaman
               dibuka.
             </p>
           </footer>
