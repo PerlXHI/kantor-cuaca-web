@@ -18,7 +18,7 @@ const PRESETS = [
   { name: "Klaten", lat: -7.70583, lon: 110.60639, adm4: "33.10.25.1003" },
   { name: "Semarang", lat: -6.99306, lon: 110.42083, adm4: "33.74.01.1010" },
   { name: "Solo", lat: -7.55611, lon: 110.83167, adm4: "33.72.03.1006" },
-  { name: "Sukoharjo", lat: -7.6725, lon: 110.83806, adm4: "33.11.04.1012" },
+  { name: "Ngaglik", lat: -7.70384, lon: 110.42703, adm4: "34.04.12.2004" },
   { name: "Kebumen", lat: -7.66861, lon: 109.65361, adm4: "33.05.12.1024" },
 ];
 
