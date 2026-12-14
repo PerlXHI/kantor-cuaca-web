@@ -132,6 +132,25 @@ function buildVerdict(hours, dateStr) {
     (a, b) => (b.medianMm || 0) - (a.medianMm || 0),
   )[0];
 
+  // Fetch 5 model gagal total (mis. kena batas/429) tapi best_match hidup:
+  // agreement 0 dan medianMm null di semua jam. Itu data hilang, bukan
+  // kering — jangan jatuh ke cabang "Kering"/"Kemungkinan kecil" di bawah.
+  const hasModelData = dayHours.some((h) =>
+    Object.values(h.models || {}).some((v) => v != null),
+  );
+  if (!hasModelData) {
+    return {
+      label: "Vonis tidak tersedia",
+      level: "low",
+      basis:
+        "Data 5 model gagal dimuat (sumber kena batas/429). Angka peluang di bawah dari satu model saja — jangan jadikan vonis.",
+      range: null,
+      heaviest,
+      totalMm,
+      probMax,
+    };
+  }
+
   let level, label, basis;
   if (!rainHours.length) {
     if (probMax < 30) {
@@ -443,18 +462,22 @@ export default function Home() {
         : null;
   const heroLine = !verdictToday
     ? ""
-    : !verdictToday.range
-      ? verdictToday.label === "Kering"
-        ? "Tidak hujan hari ini"
-        : "Mungkin hujan"
-      : `Hujan ${verdictToday.range} WIB`;
+    : verdictToday.label === "Vonis tidak tersedia"
+      ? "Prakiraan belum lengkap"
+      : !verdictToday.range
+        ? verdictToday.label === "Kering"
+          ? "Tidak hujan hari ini"
+          : "Mungkin hujan"
+        : `Hujan ${verdictToday.range} WIB`;
   const umbrella = !verdictToday
     ? "Belum ada data."
-    : !verdictToday.range
-      ? verdictToday.label === "Kering"
-        ? "Tidak — hari ini kering."
-        : `Mungkin — peluang hujan tertinggi ${verdictToday.probMax}%.`
-      : `Ya — hujan jam ${verdictToday.range} WIB, paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
+    : verdictToday.label === "Vonis tidak tersedia"
+      ? "Belum bisa dipastikan — data model gagal dimuat."
+      : !verdictToday.range
+        ? verdictToday.label === "Kering"
+          ? "Tidak — hari ini kering."
+          : `Mungkin — peluang hujan tertinggi ${verdictToday.probMax}%.`
+        : `Ya — hujan jam ${verdictToday.range} WIB, paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
 
   // Banner hujan lebat: hanya bila diprakirakan hujan lebat hari ini.
   const modelHeavy = (verdictToday?.heaviest?.medianMm ?? 0) >= 7;
