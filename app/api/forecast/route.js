@@ -4,6 +4,7 @@ import {
   fetchInfoplaza,
   publicInfoplaza,
 } from "./infoplaza.mjs";
+import { groupStats } from "../../verdict.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -15,14 +16,6 @@ const MODELS = [
   { key: "jma_seamless", label: "JMA" },
   { key: "metno_seamless", label: "MET Norway" },
 ];
-
-function median(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[mid]
-    : (sorted[mid - 1] + sorted[mid]) / 2;
-}
 
 async function fetchJson(url, timeoutMs = 15000) {
   const controller = new AbortController();
@@ -168,7 +161,9 @@ export async function GET(request) {
     "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code" +
     "&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max" +
     `&timezone=auto&forecast_days=${days}`;
-  // 2) Open-Meteo 5 model: hanya jumlah hujan (mm) per jam, untuk median.
+  // 2) Open-Meteo 5 model mentah: hanya jumlah hujan (mm) per jam.
+  //    Agreement/median dihitung dari 4 kelompok independen (ECMWF/
+  //    MET Norway satu kelompok) di app/verdict.mjs groupStats.
   const modelsUrl =
     "https://api.open-meteo.com/v1/forecast" +
     `?latitude=${lat}&longitude=${lon}` +
@@ -215,7 +210,7 @@ export async function GET(request) {
   if (!best) {
     // Fallback nyata: Open-Meteo best_match gagal total, tetapi
     // Infoplaza hidup untuk Magelang/Ngaglik -> 200 berlabel
-    // eksplisit, bukan 502 dan bukan menyamar konsensus 5 model.
+    // eksplisit, bukan 502 dan bukan menyamar konsensus 4 kelompok model.
     if (infoplaza) {
       return NextResponse.json(
         buildInfoplazaFallback({
@@ -248,9 +243,12 @@ export async function GET(request) {
 
   (best.hourly?.time || []).forEach((t, i) => {
     const perModel = modelByTime.get(t) || MODELS.map(() => null);
-    const known = perModel.filter((v) => v !== null);
-    const medianMm = known.length ? median(known) : null;
-    const agreement = perModel.filter((v) => v !== null && v >= 0.1).length;
+    const modelsObj = Object.fromEntries(
+      MODELS.map((m, j) => [m.key, perModel[j]]),
+    );
+    // 4 kelompok independen: ECMWF utama, MET Norway fallback bila
+    // ECMWF null; GFS, ICON, JMA. Tabel per-model tetap 5 kolom mentah.
+    const { medianMm, agreement } = groupStats(modelsObj);
     hours.push({
       time: t,
       temp: best.hourly.temperature_2m?.[i] ?? null,
@@ -258,10 +256,10 @@ export async function GET(request) {
       prob: best.hourly.precipitation_probability?.[i] ?? null,
       precipBest: best.hourly.precipitation?.[i] ?? null,
       weatherCode: best.hourly.weather_code?.[i] ?? null,
-      models: Object.fromEntries(MODELS.map((m, j) => [m.key, perModel[j]])),
-      // mm: MEDIAN 5 model (konsensus), bukan rata-rata.
+      models: modelsObj,
+      // mm: MEDIAN 4 kelompok model independen, bukan rata-rata.
       medianMm,
-      // Jumlah model (dari 5) yang memberi hujan >= 0,1 mm.
+      // Jumlah kelompok model (dari 4) yang memberi hujan >= 0,1 mm.
       agreement,
     });
   });

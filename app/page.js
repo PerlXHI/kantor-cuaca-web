@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { buildVerdict } from "./verdict.mjs";
 
 // 13 kota preset sekitar Magelang, urutan jarak terdekat dari Magelang
 // (spec §2, D4); label nama pendek (D5); Magelang default (D3).
@@ -97,119 +98,6 @@ function dayCondition(dateStr, hours) {
     dayHours.find((h) => h.time.slice(11, 13) === "12") ||
     dayHours[Math.floor(dayHours.length / 2)];
   return conditionOfCode(noon?.weatherCode);
-}
-
-// Vonis satu hari: rentang jam hujan (≥3 dari 5 model memberi hujan),
-// jam paling deras, dan tingkat keyakinan.
-function buildVerdict(hours, dateStr) {
-  const dayHours = hours.filter((h) => h.time.slice(0, 10) === dateStr);
-  if (!dayHours.length) return null;
-  const rainHours = dayHours.filter((h) => h.agreement >= 3);
-  const probMax = Math.max(...dayHours.map((h) => h.prob ?? 0));
-  const totalMm = dayHours.reduce((s, h) => s + (h.medianMm || 0), 0);
-
-  // Blok jam hujan yang bersambung, ambil yang terpanjang.
-  const blocks = [];
-  let cur = [];
-  for (const h of rainHours) {
-    if (!cur.length) {
-      cur = [h];
-      continue;
-    }
-    const prev = cur[cur.length - 1];
-    const prevH = Number(prev.time.slice(11, 13));
-    const thisH = Number(h.time.slice(11, 13));
-    if (thisH === prevH + 1) cur.push(h);
-    else {
-      blocks.push(cur);
-      cur = [h];
-    }
-  }
-  if (cur.length) blocks.push(cur);
-  const main = blocks.sort((a, b) => b.length - a.length)[0] || [];
-
-  const heaviest = [...dayHours].sort(
-    (a, b) => (b.medianMm || 0) - (a.medianMm || 0),
-  )[0];
-
-  // Fetch 5 model gagal total (mis. kena batas/429) tapi best_match hidup:
-  // agreement 0 dan medianMm null di semua jam. Itu data hilang, bukan
-  // kering — jangan jatuh ke cabang "Kering"/"Kemungkinan kecil" di bawah.
-  const hasModelData = dayHours.some((h) =>
-    Object.values(h.models || {}).some((v) => v != null),
-  );
-  if (!hasModelData) {
-    return {
-      label: "Vonis tidak tersedia",
-      level: "low",
-      basis:
-        "Data 5 model gagal dimuat (sumber kena batas/429). Angka peluang di bawah dari satu model saja — jangan jadikan vonis.",
-      range: null,
-      heaviest,
-      totalMm,
-      probMax,
-    };
-  }
-
-  let level, label, basis;
-  if (!rainHours.length) {
-    if (probMax < 30) {
-      level = "high";
-      label = "Kering";
-      basis = `Peluang hujan tertinggi cuma ${probMax}%, dan tidak ada jam yang diprediksi hujan.`;
-    } else {
-      level = "medium";
-      label = "Kemungkinan kecil";
-      basis = `Peluang hujan tertinggi ${probMax}%, tapi tidak ada jam yang diprediksi hujan.`;
-    }
-    return { label, level, basis, range: null, heaviest, totalMm, probMax };
-  }
-
-  const spreadAtHeaviest = (() => {
-    const vals = Object.values(heaviest.models || {}).filter(
-      (v) => v !== null,
-    );
-    return vals.length ? Math.max(...vals) - Math.min(...vals) : 0;
-  })();
-
-  if (heaviest.agreement >= 4 && (heaviest.prob ?? 0) >= 70 && spreadAtHeaviest <= 3) {
-    level = "high";
-    label = "Hujan — keyakinan tinggi";
-  } else if (heaviest.agreement >= 3) {
-    level = "medium";
-    label = "Hujan — keyakinan sedang";
-  } else {
-    level = "low";
-    label = "Hujan — keyakinan rendah";
-  }
-  basis =
-    heaviest.agreement >= 4
-      ? "Hampir semua sumber prakiraan sepakat akan hujan di jam terderas."
-      : "Sebagian besar sumber prakiraan sepakat akan hujan di jam terderas.";
-  if (spreadAtHeaviest > 3) {
-    basis += ` Tapi sumber-sumber itu beda pendapat soal seberapa deras (selisih ${spreadAtHeaviest.toFixed(1)} mm).`;
-  }
-
-  return {
-    label,
-    level,
-    basis,
-    range:
-      main.length > 1
-        ? `${hourLabel(main[0].time)}–${hourLabel(main[main.length - 1].time)}`
-        : main.length === 1
-          ? `sekitar ${hourLabel(main[0].time)}`
-          : null,
-    blocks: blocks.map(
-      (b) =>
-        b.length > 1
-          ? `${hourLabel(b[0].time)}–${hourLabel(b[b.length - 1].time)}`
-          : hourLabel(b[0].time),
-    ),
-    heaviest,
-    totalMm,
-    probMax,
-  };
 }
 
 // Glyph cuaca SVG datar, satu warna (currentColor). Tanpa emoji.
@@ -478,7 +366,7 @@ export default function Home() {
   // Infoplaza: panel pembanding (Magelang/Ngaglik saja) atau, bila
   // Open-Meteo gagal total, sumber fallback berlabel eksplisit.
   // buildVerdict jalur normal tidak berubah dan tidak dipakai untuk
-  // data fallback (tidak ada kesepakatan 5 model di sana).
+  // data fallback (tidak ada kesepakatan 4 kelompok model di sana).
   const infoplaza = data?.infoplaza || null;
   const isFallback = !!data?.fallback;
   const hourMm = (h) => (isFallback ? h.precipMmPerHour : h.medianMm);
@@ -538,7 +426,7 @@ export default function Home() {
           ? verdictToday.label === "Kering"
             ? "Tidak hujan hari ini"
             : "Mungkin hujan"
-          : `Hujan ${verdictToday.range} WIB`;
+          : `Kemungkinan hujan ${verdictToday.range} WIB`;
   const umbrella = isFallback
     ? `${nowcastHeadline(infoplaza)} (Infoplaza).`
     : !verdictToday
@@ -548,8 +436,10 @@ export default function Home() {
         : !verdictToday.range
           ? verdictToday.label === "Kering"
             ? "Tidak — hari ini kering."
-            : `Mungkin — peluang hujan tertinggi ${verdictToday.probMax}%.`
-          : `Ya — hujan jam ${verdictToday.range} WIB, paling deras jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
+            : verdictToday.weakBlocks?.length
+              ? `Mungkin gerimis/hujan ringan ${verdictToday.weakBlocks.join(", ")} WIB — peluang tertinggi dalam satu jam (satu model) ${verdictToday.probMax}%.`
+              : `Mungkin — peluang tertinggi dalam satu jam (satu model) ${verdictToday.probMax}%.`
+          : `Siapkan payung — kemungkinan hujan jam ${verdictToday.range} WIB, paling deras sekitar jam ${hourLabel(verdictToday.heaviest.time)} WIB.`;
 
   // Banner hujan lebat: hanya bila diprakirakan hujan lebat hari ini.
   const modelHeavy = (verdictToday?.heaviest?.medianMm ?? 0) >= 7;
@@ -668,7 +558,7 @@ export default function Home() {
           {heavyAlert && (
             <div className="alert" role="alert">
               <h2>
-                <WarnIcon /> Hujan lebat hari ini
+                <WarnIcon /> Kemungkinan hujan lebat hari ini
               </h2>
               <p>{alertText}</p>
             </div>
@@ -701,7 +591,7 @@ export default function Home() {
               <div className="note fallback-note" role="status">
                 <strong>Sumber utama sedang tidak bisa dibaca.</strong>{" "}
                 Prakiraan di bawah ini cadangan dari <strong>Infoplaza</strong>{" "}
-                — satu sumber saja, bukan kesepakatan 5 model seperti
+                — satu sumber saja, bukan kesepakatan 4 kelompok model seperti
                 biasanya. Titik datanya: {infoplaza.locationName || loc.name}
                 {infoplazaShifted &&
                   ` (bergeser dari ${loc.name}, anggap gambaran area sekitarnya)`}
@@ -857,6 +747,12 @@ export default function Home() {
                           )}
                         </p>
                       )}
+                      {v.weakBlocks && v.weakBlocks.length > 0 && (
+                        <p>
+                          Di luar rentang utama, kemungkinan gerimis/hujan
+                          ringan: <strong>{v.weakBlocks.join(", ")} WIB</strong>
+                        </p>
+                      )}
                       <p>
                         Jam paling deras: <strong>{hourLabel(v.heaviest.time)} WIB</strong> ·{" "}
                         {(v.heaviest.medianMm ?? 0).toFixed(1)} mm (
@@ -864,7 +760,8 @@ export default function Home() {
                       </p>
                       <p>
                         Total {day === "Hari ini" ? "hari ini" : "besok"}:{" "}
-                        <strong>{v.totalMm.toFixed(1)} mm</strong> · peluang tertinggi{" "}
+                        <strong>{v.totalMm.toFixed(1)} mm</strong> · peluang
+                        tertinggi dalam satu jam (satu model){" "}
                         <strong>{v.probMax}%</strong>
                       </p>
                       <p className="verdict-basis">{v.basis}</p>
@@ -976,7 +873,9 @@ export default function Home() {
                       {d.tempMax != null ? d.tempMax.toFixed(0) : "—"}°C
                     </div>
                     <div className="meta">
-                      {isFallback ? "Peluang hujan" : "Peluang tertinggi"}{" "}
+                      {isFallback
+                        ? "Peluang hujan"
+                        : "Peluang tertinggi (satu model)"}{" "}
                       {d.probMax != null ? `${d.probMax}%` : "—"}
                     </div>
                   </div>
@@ -1094,7 +993,7 @@ export default function Home() {
                         {hourMm(h) != null ? `${hourMm(h).toFixed(1)} mm` : "—"}
                       </td>
                       {!isFallback && (
-                        <td className="num">{h.agreement} dari 5</td>
+                        <td className="num">{h.agreement} dari 4 kelompok model</td>
                       )}
                       {!isFallback && (
                         <td>
@@ -1458,8 +1357,10 @@ export default function Home() {
             <h2>Cara baca halaman ini</h2>
             <ul className="guide">
               <li>
-                <strong>% (persen) = seberapa yakin bakal hujan.</strong> 100% artinya hampir
-                pasti hujan. Tapi % bukan ukuran derasnya hujan.
+                <strong>% (persen) = peluang hujan dari satu model</strong> untuk satu jam —
+                bukan kepastian, dan bukan ukuran derasnya hujan. Vonis di atas memakai
+                kesepakatan 4 kelompok model (ECMWF/MET Norway dihitung satu kelompok, GFS,
+                ICON, JMA).
               </li>
               <li>
                 <strong>mm = seberapa banyak hujannya.</strong> 0,1–1,5 mm per jam itu gerimis
